@@ -467,6 +467,7 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
     if(conf["map"][model].IsString())model=conf["map"][model].a->valuestring;
     gpt6_ret ans{};
     ans.fakewant=fakewant;
+    if(conf["fakewant"].IsNumber())ans.fakewant*=conf["fakewant"].valuedouble();
     ans.isauto=isauto;
     ans.hasmakecache=hasmakecache;
     ans.send=send_before_first;
