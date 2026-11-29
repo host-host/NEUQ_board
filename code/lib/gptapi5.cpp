@@ -492,7 +492,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         gpt4_adduseage(apikey.c_str(),model.c_str(),strcmp(format,"image")==0?0:b.used_tokens,rl.useage);
         if(b.stable<2||b.stable>=1000)gpt4_addstable((model+"_"+provider).c_str(),b.stable==1,&b,ori,cost,rl.useage);//稳定性统计
         gpt5_log(p,model,provider,b,isauto,!b.send,&rl,cost);//写入个人日志
-        if(b.send&&b.stable==1)autotest_userok(model.c_str(),provider.c_str());//自动测试顺延
+        // if(b.send&&b.stable==1)autotest_userok(model.c_str(),provider.c_str());//自动测试顺延
         if(b.send){
             int l=b.makecache?b.makecache+b.cache:b.input-26;
             ll t=time(0),td=model.substr(0,6)=="claude"?5*60:30*60;
@@ -630,14 +630,15 @@ void gpt5_model_list(http_para* a) {
     int bj=p&&(p->admin&2);
     cppJSON config=cppJSON::from_file(CONFIG);
     if(!config)return http_send(a,Hok Hc0 Htxt,"can not read gpt4.json.",0);
-    config.erase("title");
-    if(!bj)for(cppJSON provider:config["provider"]) {
-            provider.erase("name");
-            provider.erase("url");
-            provider.erase("url_claude");
-            provider.erase("Authorization");
-            provider.erase("cost");
+    if(!bj){
+        config.erase("title");
+        for(cppJSON provider:config["provider"]) {
+            cppJSON item("{}");
+            if(provider.has("public"))item.insert("public",provider["public"]);
+            if(provider.has("price"))item.insert("price",provider["price"]);
+            provider.replace(item);
         }
+    }
     http_send(a,Hok Hjson Hc0,config.stringify_Unformatted().c_str(),0);
 }
 bool local_request(http_para* a){

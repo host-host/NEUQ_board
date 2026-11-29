@@ -90,7 +90,9 @@
         const config = state.catalog.model[state.model];
         const autos = Array.isArray(config.auto?.provider) ? config.auto.provider : [];
         const providers = allProviders();
-        $('autoLine').textContent = autos.length ? autos.map(id => state.data.state[id]?.blocked ? `${id}（已屏蔽）` : id).join(' → ') : '未配置';
+        const order = autos.length ? autos.map(id => state.data.state[id]?.blocked ? `${id}（已屏蔽）` : id).join(' → ') : '未配置';
+        const sellRatio = api.officialPriceRatio(config.price, api.mergePrice(config.price, config.auto?.price));
+        $('autoLine').textContent = `${order} · 售价倍率：${Number.isFinite(sellRatio) ? `x${Number(sellRatio.toFixed(6))}` : '—'}`;
         const current = Math.floor(Date.now() / 3600000);
         $('historyRows').replaceChildren(...providers.flatMap(provider => {
             const row = node('tr');
