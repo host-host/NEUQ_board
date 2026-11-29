@@ -1,5 +1,6 @@
 #include "gptapi6.h"
 #include "completions2claude.h"
+#include "completions2gemini.h"
 #include <bits/stdc++.h>
 #include <curl/curl.h>
 #include <fcntl.h>
@@ -504,6 +505,15 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
             ans.change_response=completions2claude_response;
             ans.change_clean=completions2claude_clean;
         }
+        if(strcmp(format,"completions")==0&&realf=="gemini"){
+            if(!(u["stream"]==true)){//gemini的流式与否由端点决定，非流式换成generateContent
+                url=url.substr(0,url.rfind(":streamGenerateContent"))+":generateContent";
+                curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
+            }
+            completions2gemini_request(u,ans.internal,model);
+            ans.change_response=completions2gemini_response;
+            ans.change_clean=completions2gemini_clean;
+        }
     }
     for(auto i:conf["append"])u.insert(i.a->string,i);//执行消息内容追加
     if(realf=="completions"&&conf["responses_sum2rea"]==true)gpt6_chat_res2recon(u);
@@ -548,6 +558,7 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
     curl_easy_cleanup(curl);
     if(ans.issse==1)gpt6_parse(&ans,ans.body,false);
     if(!ans.bodydelta.empty())gpt6_parse(&ans,ans.bodydelta,true);
+    if(ans.change_response&&ans.issse==2)gpt6_parse(&ans,"",true);//空串通知转换器流结束
     if(ans.httpcode/100==5||ans.httpcode==429)ans.stable=ans.httpcode+1000;
     if(ans.curlcode!=0)ans.stable=1000;
     if(ans.last_ns==0)ans.stable=3000;//没有响应体
