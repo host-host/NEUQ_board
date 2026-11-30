@@ -1,6 +1,7 @@
 #include "gptapi6.h"
 #include "completions2claude.h"
 #include "completions2gemini.h"
+#include "completions2responses.h"
 #include "responses2completions.h"
 #include <bits/stdc++.h>
 #include <curl/curl.h>
@@ -516,6 +517,11 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
             completions2gemini_request(u,ans.internal,model);
             ans.change_response=completions2gemini_response;
             ans.change_clean=completions2gemini_clean;
+        }
+        if(strcmp(format,"completions")==0&&realf=="responses"){
+            completions2responses_request(u,ans.internal,model);
+            ans.change_response=completions2responses_response;
+            ans.change_clean=completions2responses_clean;
         }
         if(strcmp(format,"responses")==0&&realf=="completions"){
             responses2completions_request(u,ans.internal,model);
