@@ -1,0 +1,1565 @@
+#include "responses2completions.h"
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <ctime>
+#include <map>
+#include <openssl/sha.h>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+using namespace std;
+#define ll long long
+//映射规则参考 cc-switch proxy/providers/transform_codex_chat.rs（请求、非流式响应）、streaming_codex_chat.rs（流式响应）、
+//codex_chat_common.rs、codex_chat_tool_history.rs、codex_compaction.rs、inline_think.rs、codex_responses_sse.rs
+//与cc-switch的差异：
+//1.不做JSON键排序（canonical_json_string）：客户端每轮回放的字节相同，转换结果本来就稳定，重新序列化反而可能丢大整数精度
+//2.工具结果里的媒体只识别内容块数组里的input_image/input_file（codex实际形态），不做深层遍历和base64截断
+//3.没有CodexChatHistoryStore（进程内缓存），思考靠reasoning条目的summary回传
+//4.没有供应商推理配置，reasoning.effort只对认识的模型透传，其余上游用渠道append指定
+static const size_t R2C_NAME_MAX=64;//completions的工具名上限
+static const char* R2C_TOOL_SEARCH="tool_search";
+static const char* R2C_ORPHAN="[tool_result without a matching tool_call]";
+static const char* R2C_MEDIA_MOVED="[tool result media moved to the following user message]";
+static const char* R2C_MEDIA_ATTACHED="[tool result media attached as native media]";
+static const char* R2C_COMPACT_PREFIX="nit-compaction-v1:";//自己签发的压缩条目，encrypted_content=前缀+base64url(摘要)
+static const char* R2C_COMPACT_PROMPT="You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.\n\n"
+    "Include:\n- Current progress and key decisions made\n- Important context, constraints, or user preferences\n- What remains to be done (clear next steps)\n"
+    "- Any critical data, examples, or references needed to continue\n\nBe concise, structured, and focused on helping the next LLM seamlessly continue the work.\n";
+static const char* R2C_SUMMARY_PREFIX="Another language model started to solve this problem and produced a summary of its thinking process. "
+    "You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. "
+    "Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:";
+static const char* R2C_OPAQUE_COMPACTION="[earlier conversation was compacted; the summary is stored in a format this model cannot read]";
+struct r2c_tool{
+    int kind=0;//0 function 1 namespace里的function 2 custom 3 tool_search
+    string name,ns;//responses侧的原名和namespace
+};
+struct r2c_part{
+    int oi=0;
+    string id,text;
+    bool added=false,done=false;
+};
+struct r2c_call{
+    int oi=0;
+    string item_id,call_id,name,args,reasoning;
+    cppJSON extra;//上游tool call的extra_content（gemini thought signature），完成时原样挂回
+    bool added=false,done=false;
+};
+struct r2c_state{
+    //请求侧登记，响应侧用来还原工具名
+    map<string,r2c_tool> tools;//completions工具名 -> responses工具
+    map<pair<string,string>,string> ident;//(namespace,name) -> completions工具名
+    bool compaction=false;//codex远程压缩请求（input里有compaction_trigger）
+    //流式响应状态
+    bool started=false,completed=false,has_finish=false;
+    string id="resp_r2c",model,finish,event;
+    ll created=0;
+    int next_oi=0,dropped=0;
+    r2c_part text,reasoning;
+    int tmode=0;//内联<think>拆分：0检测中 1思考中 2正文
+    string tbuf;
+    bool tstrip=false;
+    map<ll,r2c_call> calls;//completions tool_calls index -> 调用
+    ll next_call=0;
+    vector<pair<int,cppJSON>> out;//已完成的output条目
+    cppJSON usage;
+};
+
+// ===== 通用小工具 =====
+static const char* R2C_WS=" \t\r\n\f\v";
+static string r2c_ltrim(const string& s){
+    size_t b=s.find_first_not_of(R2C_WS);
+    return b==string::npos?string():s.substr(b);
+}
+static string r2c_trim(const string& s){
+    size_t b=s.find_first_not_of(R2C_WS);
+    if(b==string::npos)return string();
+    return s.substr(b,s.find_last_not_of(R2C_WS)-b+1);
+}
+static bool r2c_blank(const string& s){
+    return s.find_first_not_of(R2C_WS)==string::npos;
+}
+static string r2c_lower(string s){
+    for(char& c:s)c=tolower((unsigned char)c);
+    return s;
+}
+static bool r2c_starts(const string& s,const char* p){
+    return s.compare(0,strlen(p),p)==0;
+}
+static string r2c_hex(int n){
+    static thread_local mt19937_64 gen(random_device{}());
+    string s;
+    while((int)s.size()<n)s+="0123456789abcdef"[gen()&15];
+    return s;
+}
+static string r2c_sha16(const string& s){//cc-switch short_sha256_hex：sha256前8字节
+    unsigned char d[SHA256_DIGEST_LENGTH];
+    SHA256((const unsigned char*)s.data(),s.size(),d);
+    char b[17];
+    for(int i=0;i<8;i++)sprintf(b+i*2,"%02x",d[i]);
+    return string(b,16);
+}
+static const char* R2C_B64="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+static string r2c_b64_encode(const string& s){//base64url，不带填充
+    string r;
+    for(size_t i=0;i<s.size();i+=3){
+        unsigned v=(unsigned char)s[i]<<16;
+        if(i+1<s.size())v|=(unsigned char)s[i+1]<<8;
+        if(i+2<s.size())v|=(unsigned char)s[i+2];
+        r+=R2C_B64[v>>18&63];
+        r+=R2C_B64[v>>12&63];
+        if(i+1<s.size())r+=R2C_B64[v>>6&63];
+        if(i+2<s.size())r+=R2C_B64[v&63];
+    }
+    return r;
+}
+static bool r2c_b64_decode(const string& s,string& r){
+    unsigned v=0;
+    int bits=0;
+    for(char c:s){
+        const char* p=strchr(R2C_B64,c);
+        if(!p||!c)return false;
+        v=v<<6|(unsigned)(p-R2C_B64);
+        bits+=6;
+        if(bits>=8){
+            bits-=8;
+            r+=(char)(v>>bits&255);
+        }
+    }
+    return true;
+}
+static cppJSON r2c_text_part(const string& text){
+    cppJSON b("{\"type\":\"text\"}");
+    b.insert("text",text);
+    return b;
+}
+static cppJSON r2c_msg(const string& role,cppJSON&& content){//content为空时写成null
+    cppJSON m("{}");
+    m.insert("role",role);
+    m.insert("content",std::move(content));
+    return m;
+}
+static cppJSON r2c_msg_text(const string& role,const string& text){
+    cppJSON m("{}");
+    m.insert("role",role);
+    m.insert("content",text);
+    return m;
+}
+
+// ===== 请求转换：工具 =====
+//namespace工具拍平成 ns__name，超长时截断并带上hash
+static string r2c_flatten(const string& ns,const string& name){
+    string full=ns+"__"+name;
+    if(full.size()<=R2C_NAME_MAX)return full;
+    string suffix="__"+r2c_sha16(full);
+    size_t n=R2C_NAME_MAX-suffix.size();
+    while(n&&((unsigned char)full[n]&0xC0)==0x80)n--;//不切断UTF-8字符
+    return full.substr(0,n)+suffix;
+}
+//重名或超长的工具：前缀+按(namespace,name)算的hash，保证每轮得到同一个名字
+static string r2c_disambiguate(const string& ns,const string& name,int attempt){
+    string raw=ns.empty()?name:ns+"__"+name;
+    string suffix="__"+r2c_sha16(ns.empty()?"none::"+name:to_string(ns.size())+":"+ns+":"+name);
+    if(attempt)suffix+="_"+to_string(attempt);
+    size_t max=R2C_NAME_MAX-suffix.size();
+    string prefix;
+    for(unsigned char ch:raw){
+        if(prefix.size()>=max)break;
+        if((ch&0xC0)==0x80)continue;//多字节字符只换成一个下划线
+        prefix+=isalnum(ch)||ch=='_'||ch=='-'?(char)ch:'_';
+    }
+    if(prefix.empty())prefix="t";
+    return prefix+suffix;
+}
+//参数schema清理：严格的completions上游不接受 parameters:null、required:null、codex的encrypted标记等
+static void r2c_schema(cppJSON s,bool root);
+static void r2c_schema_value(cppJSON v){
+    if(v.IsObject())r2c_schema(v,false);
+    else if(v.IsArray())for(cppJSON c:v)r2c_schema_value(c);
+}
+static void r2c_schema(cppJSON s,bool root){
+    if(!s.IsObject())return;
+    s.erase("encrypted");
+    if(root&&!(s["type"]=="object"))s.insert("type","object");
+    cppJSON req=s["required"];
+    if((req&&!req.IsArray())||(!req&&s["additionalProperties"]==false))s.insert("required",cppJSON("[]"));
+    //只沿着值本身是schema的关键字往下走，default/examples里的普通JSON不动
+    for(const char* k:{"properties","patternProperties","$defs","definitions","dependentSchemas","dependencies"})if(s[k].IsObject())for(cppJSON c:s[k])r2c_schema_value(c);
+    for(const char* k:{"items","additionalItems","contains","propertyNames","additionalProperties","unevaluatedItems","unevaluatedProperties","contentSchema","not","if","then","else"})r2c_schema_value(s[k]);
+    for(const char* k:{"prefixItems","allOf","anyOf","oneOf"})if(s[k].IsArray())for(cppJSON c:s[k])r2c_schema_value(c);
+}
+static cppJSON r2c_params(const cppJSON& p){
+    cppJSON r=p.IsObject()?p.clone():cppJSON("{\"type\":\"object\",\"properties\":{}}");
+    r2c_schema(cppJSON(r.a,false),true);
+    return r;
+}
+//{type:function,name,description,parameters,strict} -> {type:function,function:{...}}
+static cppJSON r2c_function_tool(const cppJSON& tool,const string& chat_name){
+    cppJSON fn("{}");
+    if(tool["function"].IsObject()){//已经是completions的嵌套写法
+        fn=tool["function"].clone();
+        fn.insert("parameters",r2c_params(fn["parameters"]));
+        fn.insert("name",chat_name);
+        if(tool.has("strict")&&!fn.has("strict"))fn.insert("strict",tool["strict"]);
+    }else{
+        fn.insert("name",chat_name);
+        if(tool["description"]&&!tool["description"].IsNull())fn.insert("description",tool["description"]);//description:null会被严格上游拒绝
+        fn.insert("parameters",r2c_params(tool["parameters"]));
+        if(tool.has("strict"))fn.insert("strict",tool["strict"]);
+    }
+    cppJSON t("{\"type\":\"function\"}");
+    t.insert("function",std::move(fn));
+    return t;
+}
+//custom(自由格式)工具 -> 只有一个input字符串参数的function，原定义放进description
+static cppJSON r2c_custom_tool(const cppJSON& tool,const string& chat_name){
+    cppJSON t("{\"type\":\"function\",\"function\":{\"parameters\":{\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\",\"description\":"
+        "\"Raw string input for the original custom tool. Preserve formatting exactly and follow the original tool definition embedded in the description.\"}},\"required\":[\"input\"]}}}");
+    t["function"].insert("name",chat_name);
+    t["function"].insert("description","Original tool definition:\n```json\n"+tool.stringify_Unformatted()+"\n```");
+    return t;
+}
+static cppJSON r2c_tool_search_tool(const string& chat_name){
+    cppJSON t("{\"type\":\"function\",\"function\":{\"description\":\"Search and load Codex tools, plugins, connectors, and MCP namespaces for the current task.\","
+        "\"parameters\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Search query for tools or connectors to load.\"},"
+        "\"limit\":{\"type\":\"integer\",\"description\":\"Maximum number of tool groups to return.\"}},\"required\":[\"query\"]}}}");
+    t["function"].insert("name",chat_name);
+    return t;
+}
+struct r2c_pending{
+    string ns,name,prefer;
+    int kind;
+    cppJSON tool;
+};
+static string r2c_tool_name(const cppJSON& tool){
+    cppJSON n=tool["function"]["name"];
+    if(!n)n=tool["name"];
+    return r2c_trim(n.valuestring());
+}
+static void r2c_collect_tool(const cppJSON& tool,set<pair<string,string>>& seen,vector<r2c_pending>& out){
+    if(tool.IsString()){//只给名字的按custom工具处理
+        cppJSON t("{\"type\":\"custom\"}");
+        t.insert("name",tool.valuestring());
+        r2c_collect_tool(t,seen,out);
+        return;
+    }
+    if(!tool.IsObject())return;
+    string type=tool["type"];
+    if(type=="function"||type=="custom"){
+        string name=r2c_tool_name(tool);
+        if(name.empty()||!seen.insert({"",name}).second)return;
+        out.push_back({"",name,name,type=="custom"?2:0,tool.clone()});
+    }else if(type=="tool_search"){
+        if(!seen.insert({"",R2C_TOOL_SEARCH}).second)return;
+        out.push_back({"",R2C_TOOL_SEARCH,R2C_TOOL_SEARCH,3,cppJSON()});
+    }else if(type=="namespace"){
+        string ns=r2c_trim(tool["name"].valuestring());
+        if(ns.empty())return;
+        for(cppJSON child:tool.has("tools")?tool["tools"]:tool["children"]){
+            if(!(child["type"]=="function"))continue;
+            string name=r2c_tool_name(child);
+            if(name.empty()||!seen.insert({ns,name}).second)continue;
+            out.push_back({ns,name,r2c_flatten(ns,name),1,child.clone()});
+        }
+    }
+    //web_search等托管工具completions没有对应，丢弃
+}
+//input里随条目声明的工具：tool_search_output(动态加载的工具组)、additional_tools(codex 0.154+)
+static void r2c_collect_input_tools(const cppJSON& v,set<pair<string,string>>& seen,vector<r2c_pending>& out){
+    if(v.IsArray()){
+        for(cppJSON i:v)r2c_collect_input_tools(i,seen,out);
+        return;
+    }
+    if(!v.IsObject())return;
+    if((v["type"]=="tool_search_output"||v["type"]=="additional_tools")&&v["tools"].IsArray())for(cppJSON t:v["tools"])r2c_collect_tool(t,seen,out);
+    for(cppJSON c:v)r2c_collect_input_tools(c,seen,out);
+}
+//登记所有工具并给每个工具定一个completions工具名，返回completions的tools数组
+static cppJSON r2c_build_tools(r2c_state* st,const cppJSON& u){
+    set<pair<string,string>> seen;
+    vector<r2c_pending> pend;
+    for(cppJSON t:u["tools"])r2c_collect_tool(t,seen,pend);
+    r2c_collect_input_tools(u["input"],seen,pend);
+    map<string,int> count;
+    set<string> used;
+    for(auto& p:pend)count[p.prefer]++;
+    vector<string> names(pend.size());
+    //不超长、不冲突的先占用原名（顶层工具与namespace工具撞名时顶层的保留原名）
+    for(size_t i=0;i<pend.size();i++){
+        r2c_pending& p=pend[i];
+        if(!r2c_blank(p.prefer)&&p.prefer.size()<=R2C_NAME_MAX&&(count[p.prefer]==1||p.ns.empty())&&used.insert(p.prefer).second)names[i]=p.prefer;
+    }
+    for(size_t i=0;i<pend.size();i++){
+        if(!names[i].empty())continue;
+        for(int k=0;;k++){
+            string cand=r2c_disambiguate(pend[i].ns,pend[i].name,k);
+            if(used.insert(cand).second){names[i]=cand;break;}
+        }
+    }
+    cppJSON tools("[]");
+    for(size_t i=0;i<pend.size();i++){
+        r2c_pending& p=pend[i];
+        tools.push_back(p.kind==2?r2c_custom_tool(p.tool,names[i]):p.kind==3?r2c_tool_search_tool(names[i]):r2c_function_tool(p.tool,names[i]));
+        st->ident[{p.ns,p.name}]=names[i];
+        r2c_tool spec;
+        spec.kind=p.kind;
+        spec.name=p.name;
+        spec.ns=p.ns;
+        st->tools[names[i]]=spec;
+    }
+    return tools;
+}
+//历史里的function_call、tool_choice用的名字 -> completions工具名
+static string r2c_chat_name(r2c_state* st,const string& name,const string& ns_raw){
+    string ns=r2c_trim(ns_raw),t=r2c_trim(name);
+    if(!t.empty()){
+        auto it=st->ident.find({ns,t});
+        if(it!=st->ident.end())return it->second;
+    }
+    if(!ns.empty())return r2c_flatten(ns,t);
+    if(t.size()>R2C_NAME_MAX)return r2c_disambiguate("",t,0);
+    return name;
+}
+
+// ===== 请求转换：思考文本 =====
+static string r2c_detail_part(const cppJSON& v){
+    for(const char* k:{"text","content","summary"})if(!v[k].valuestring().empty())return v[k].valuestring();
+    string r;
+    for(cppJSON p:v["parts"]){
+        string t=r2c_detail_part(p);
+        if(!t.empty())r+=(r.empty()?"":"\n\n")+t;
+    }
+    return r;
+}
+//穷举上游/客户端可能的思考字段：reasoning_content > reasoning(字符串/对象) > reasoning_details
+static string r2c_reasoning_field(const cppJSON& v){
+    for(const char* k:{"reasoning_content","reasoning"})if(!v[k].valuestring().empty())return v[k].valuestring();
+    cppJSON r=v["reasoning"];
+    for(const char* k:{"content","text","summary"})if(!r[k].valuestring().empty())return r[k].valuestring();
+    cppJSON d=v["reasoning_details"];
+    if(d.IsString())return d.valuestring();
+    if(d.IsObject())return r2c_detail_part(d);
+    string s;
+    for(cppJSON p:d){
+        string t=r2c_detail_part(p);
+        if(!t.empty())s+=(s.empty()?"":"\n\n")+t;
+    }
+    return s;
+}
+//reasoning条目的文本：优先直接字段，否则把summary各段拼起来
+static string r2c_summary_text(const cppJSON& v){
+    for(const char* k:{"reasoning_content","content","text"})if(!v[k].valuestring().empty())return v[k].valuestring();
+    cppJSON s=v["summary"];
+    if(s.IsString())return s.valuestring();
+    string r;
+    for(cppJSON p:s){
+        string t=p["text"].IsString()?p["text"].valuestring():p["content"].IsString()?p["content"].valuestring():p.valuestring();
+        if(!t.empty())r+=(r.empty()?"":"\n\n")+t;
+    }
+    return r;
+}
+static void r2c_add_reasoning(string& pending,const string& raw,bool unique){
+    string r=r2c_trim(raw);
+    if(r.empty()||(unique&&pending.find(r)!=string::npos))return;
+    pending+=(pending.empty()?"":"\n\n")+r;
+}
+static void r2c_set_reasoning(cppJSON& m,const string& raw){//已有reasoning_content时追加
+    string r=r2c_trim(raw);
+    if(r.empty())return;
+    string old=m["reasoning_content"].valuestring();
+    m.insert("reasoning_content",old.empty()?r:old+"\n\n"+r);
+}
+static void r2c_attach(cppJSON& m,string& pending){
+    string r;
+    r.swap(pending);
+    r2c_set_reasoning(m,r);
+}
+static vector<string> r2c_segments(const string& s){
+    vector<string> r;
+    for(size_t b=0;b<=s.size();){
+        size_t e=s.find("\n\n",b);
+        if(e==string::npos)e=s.size();
+        string t=r2c_trim(s.substr(b,e-b));
+        if(!t.empty())r.push_back(t);
+        b=e+2;
+    }
+    return r;
+}
+//按段去重后追加（工具调用条目各自带着同一段思考时不重复）
+static void r2c_attach_unique(cppJSON& m,string& pending){
+    string r;
+    r.swap(pending);
+    vector<string> have=r2c_segments(m["reasoning_content"].valuestring()),all=have;
+    for(auto& s:r2c_segments(r))if(find(have.begin(),have.end(),s)==have.end())all.push_back(s);
+    if(all.size()==have.size())return;
+    string merged;
+    for(auto& s:all)merged+=(merged.empty()?"":"\n\n")+s;
+    m.insert("reasoning_content",merged);
+}
+
+// ===== 请求转换：内容块 =====
+static cppJSON r2c_image_part(const cppJSON& p){
+    cppJSON iu=p["image_url"];
+    if(!iu)return cppJSON();
+    cppJSON b("{\"type\":\"image_url\"}");
+    if(iu.IsObject())b.insert("image_url",iu);
+    else{
+        b.insert("image_url",cppJSON("{}"));
+        b["image_url"].insert("url",iu.valuestring());
+    }
+    return b;
+}
+static cppJSON r2c_file_part(const cppJSON& p){
+    if(!p.has("file_id")&&!p.has("file_data"))return cppJSON();
+    cppJSON b("{\"type\":\"file\",\"file\":{}}");
+    for(const char* k:{"file_id","file_data","filename"})if(p.has(k))b["file"].insert(k,p[k]);
+    return b;
+}
+static string r2c_role(const string& role){
+    if(role=="system"||role=="developer")return "system";
+    if(role=="assistant"||role=="tool")return role;
+    return "user";
+}
+//responses的content(字符串或内容块数组) -> completions的content；没有图片等非文本块时合并成一个字符串
+static cppJSON r2c_content(const cppJSON& content){
+    if(!content.IsArray())return content.clone();
+    cppJSON parts("[]");
+    bool media=false;
+    for(cppJSON p:content){
+        string type=p["type"];
+        cppJSON b;
+        if(type=="input_text"||type=="output_text"||type=="text"||type=="refusal"){
+            string t=p[type=="refusal"?"refusal":"text"];
+            if(!t.empty())parts.push_back(r2c_text_part(t));
+            continue;
+        }else if(type=="input_image")b=r2c_image_part(p);
+        else if(type=="input_file")b=r2c_file_part(p);
+        else if(type=="input_audio"&&p["input_audio"]){
+            b=cppJSON("{\"type\":\"input_audio\"}");
+            b.insert("input_audio",p["input_audio"]);
+        }
+        if(!b)continue;
+        parts.push_back(std::move(b));
+        media=true;
+    }
+    if(media)return parts;
+    string text;
+    bool first=true;
+    for(cppJSON p:parts){
+        if(!first)text+="\n";
+        first=false;
+        text+=p["text"].valuestring();
+    }
+    cppJSON holder("{}");//cppJSON没有直接构造字符串节点的办法
+    holder.insert("s",text);
+    return holder["s"].clone();
+}
+//把工具结果里的图片/文件块换成占位文本，媒体本体收集到parts（completions的tool消息只能是文本）
+static int r2c_strip_media(cppJSON output,cppJSON& parts,const char* marker){
+    if(!output.IsArray())return 0;
+    int n=0;
+    for(cppJSON p:output){
+        cppJSON m=p["type"]=="input_image"?r2c_image_part(p):p["type"]=="input_file"?r2c_file_part(p):cppJSON();
+        if(!m)continue;
+        parts.push_back(std::move(m));
+        p.replace(r2c_text_part(marker));
+        n++;
+    }
+    return n;
+}
+static string r2c_output_text(const cppJSON& out){
+    if(out.IsString())return out.valuestring();
+    return out?out.stringify_Unformatted():string();
+}
+static string r2c_args(const cppJSON& v){//工具参数统一成字符串，空的给"{}"
+    if(v.IsString())return r2c_blank(v.valuestring())?"{}":v.valuestring();
+    return v?v.stringify_Unformatted():string("{}");
+}
+
+// ===== 请求转换：input条目 -> messages =====
+struct r2c_conv{
+    r2c_state* st=0;
+    vector<cppJSON> msgs;
+    vector<cppJSON> calls;//还没落到assistant消息上的tool_calls
+    vector<cppJSON> media;//上一批工具结果里搬出来的媒体，等工具结果段结束后作为user消息发出
+    vector<cppJSON> orphans;//没有配对tool_calls的工具结果，等回合边界降级成user消息
+    string reasoning;//还没归属的思考，前向附挂到其后的assistant消息/工具调用
+    int last_assistant=-1;
+    set<string> known;//已登记的tool_call id
+};
+static bool r2c_is_system(const cppJSON& m){
+    return m["role"]=="system"&&m["content"].IsString();
+}
+static bool r2c_is_result(const cppJSON& item){
+    return item["type"]=="function_call_output"||item["type"]=="custom_tool_call_output"||item["type"]=="tool_search_output";
+}
+static bool r2c_is_part_type(const string& type){
+    return type=="input_text"||type=="input_image"||type=="input_file"||type=="input_audio";
+}
+//system/developer的纯文本消息单独拿出来（之后由r2c_collapse_system决定并入首条还是原位改成user）
+static cppJSON r2c_hoisted(const cppJSON& item){
+    static const set<string> skip={"function_call","custom_tool_call","tool_search_call","function_call_output","custom_tool_call_output","tool_search_output",
+        "reasoning","compaction_trigger","compaction","compaction_summary","context_compaction","additional_tools"};
+    string type=item["type"];
+    if(skip.count(type)||!item["role"].IsString()||r2c_role(item["role"].valuestring())!="system")return cppJSON();
+    cppJSON content;
+    if(r2c_is_part_type(type)){
+        cppJSON arr("[]");
+        arr.push_back(item);
+        content=r2c_content(arr);
+    }else content=r2c_content(item["content"]);
+    if(!content.IsString())return cppJSON();
+    return r2c_msg("system",std::move(content));
+}
+static void r2c_flush_media(r2c_conv& c){
+    if(c.media.empty())return;
+    cppJSON parts("[]");
+    for(auto& p:c.media)parts.push_back(std::move(p));
+    c.media.clear();
+    c.msgs.push_back(r2c_msg("user",std::move(parts)));
+}
+static void r2c_queue_media(r2c_conv& c,const string& call_id,const cppJSON& parts){
+    if(!parts.size())return;
+    c.media.push_back(r2c_text_part("[media output of tool call "+call_id+"]"));
+    for(cppJSON p:parts)c.media.push_back(p.clone());
+}
+static void r2c_attach_prev(r2c_conv& c){//尾部/回合边界的思考回溯挂到上一条assistant，挂不上就丢弃，不跨user回合
+    string r;
+    r.swap(c.reasoning);
+    if(c.last_assistant<0||c.last_assistant>=(int)c.msgs.size())return;
+    cppJSON& m=c.msgs[c.last_assistant];
+    if(m["role"]=="assistant")r2c_set_reasoning(m,r);
+}
+static void r2c_flush_calls(r2c_conv& c){
+    if(c.calls.empty())return;
+    cppJSON arr("[]");
+    for(auto& t:c.calls)arr.push_back(std::move(t));
+    c.calls.clear();
+    //同一轮里先说明文字再调工具：合并到紧邻的assistant消息上，单独一条纯文本assistant会教模型说完就停
+    int idx=-1;
+    for(int i=(int)c.msgs.size()-1;i>=0;i--)if(!r2c_is_system(c.msgs[i])){idx=i;break;}
+    if(idx>=0&&c.msgs[idx]["role"]=="assistant"&&!c.msgs[idx]["tool_calls"].size()){
+        c.msgs[idx].insert("tool_calls",std::move(arr));
+        r2c_attach_unique(c.msgs[idx],c.reasoning);
+        c.last_assistant=idx;
+        return;
+    }
+    r2c_flush_media(c);//上一批工具结果的媒体要在新一轮assistant之前
+    cppJSON m("{\"role\":\"assistant\",\"content\":null}");
+    m.insert("tool_calls",std::move(arr));
+    r2c_attach(m,c.reasoning);
+    c.last_assistant=c.msgs.size();
+    c.msgs.push_back(std::move(m));
+}
+static void r2c_push(r2c_conv& c,cppJSON&& m){
+    string role=m["role"];
+    if(role=="assistant")c.last_assistant=c.msgs.size();
+    else if(role!="tool")c.last_assistant=-1;
+    c.msgs.push_back(std::move(m));
+}
+static void r2c_flush_orphans(r2c_conv& c){
+    for(auto& item:c.orphans){
+        string id=item["call_id"],text=R2C_ORPHAN;
+        if(!id.empty())text+=" (call_id: "+id+")";
+        cppJSON out=item["output"].clone(),parts("[]");
+        bool has_media=r2c_strip_media(cppJSON(out.a,false),parts,R2C_MEDIA_ATTACHED)>0;
+        text+="\n"+r2c_output_text(out);
+        if(!has_media){
+            c.msgs.push_back(r2c_msg_text("user",text));
+            continue;
+        }
+        cppJSON content("[]");
+        content.push_back(r2c_text_part(text));
+        for(cppJSON p:parts)content.push_back(p);
+        c.msgs.push_back(r2c_msg("user",std::move(content)));
+    }
+    c.orphans.clear();
+}
+static cppJSON r2c_user_item(const string& text){
+    cppJSON m("{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\"}]}");
+    m["content"][0].insert("text",text);
+    return m;
+}
+static void r2c_item(r2c_conv& c,const cppJSON& item){
+    string type=item["type"];
+    if(type=="function_call"||type=="custom_tool_call"||type=="tool_search_call"){
+        r2c_add_reasoning(c.reasoning,r2c_reasoning_field(item),true);
+        string id=item["call_id"]?item["call_id"].valuestring():item["id"].valuestring(),name,args;
+        if(type=="function_call"){
+            name=r2c_chat_name(c.st,item["name"].valuestring(),item["namespace"].valuestring());
+            args=r2c_args(item["arguments"]);
+        }else if(type=="custom_tool_call"){
+            name=r2c_chat_name(c.st,item["name"].valuestring(),"");
+            cppJSON arg("{}");
+            if(item.has("input"))arg.insert("input",item["input"]);
+            else arg.insert("input","");
+            args=arg.stringify_Unformatted();
+        }else{
+            name=R2C_TOOL_SEARCH;
+            args=item["arguments"]?item["arguments"].stringify_Unformatted():string("{}");
+        }
+        cppJSON call("{\"type\":\"function\",\"function\":{}}");
+        call.insert("id",id);
+        call["function"].insert("name",name);
+        call["function"].insert("arguments",args);
+        cppJSON extra=item["extra_content"];
+        if(extra.IsObject()&&extra.size())call.insert("extra_content",extra);
+        if(!id.empty())c.known.insert(id);
+        c.calls.push_back(std::move(call));
+    }else if(r2c_is_result(item)){
+        string id=item["call_id"];
+        if(id.empty()||!c.known.count(id)){
+            //立刻降级输出会夹在并行工具结果中间形成 tool,user,tool，严格上游会400
+            c.orphans.push_back(item.clone());
+            return;
+        }
+        r2c_flush_calls(c);
+        cppJSON parts("[]");
+        string content;
+        if(type=="function_call_output"){
+            if(item["output"].IsArray()){
+                cppJSON out=item["output"].clone();
+                if(r2c_strip_media(cppJSON(out.a,false),parts,R2C_MEDIA_MOVED))content=out.stringify_Unformatted();
+            }
+            if(!parts.size())content=r2c_output_text(item["output"]);
+        }else{//custom_tool_call_output/tool_search_output保留整个条目
+            if(item["output"].IsArray()){
+                cppJSON whole=item.clone();
+                if(r2c_strip_media(whole["output"],parts,R2C_MEDIA_MOVED))content=whole.stringify_Unformatted();
+            }
+            if(!parts.size())content=item.stringify_Unformatted();
+        }
+        r2c_queue_media(c,id,parts);
+        cppJSON m("{\"role\":\"tool\"}");
+        m.insert("tool_call_id",id);
+        m.insert("content",content);
+        c.msgs.push_back(std::move(m));
+    }else if(type=="reasoning"){
+        r2c_add_reasoning(c.reasoning,r2c_summary_text(item),false);
+    }else if(type=="compaction_trigger"){//压缩触发条目换成压缩提示词
+        r2c_item(c,r2c_user_item(R2C_COMPACT_PROMPT));
+    }else if(type=="compaction"||type=="compaction_summary"||type=="context_compaction"){//历史里的压缩条目换成摘要正文
+        string enc=item["encrypted_content"],summary;
+        if(enc.empty())return;
+        size_t n=strlen(R2C_COMPACT_PREFIX);
+        bool own=enc.compare(0,n,R2C_COMPACT_PREFIX)==0&&r2c_b64_decode(enc.substr(n),summary);
+        r2c_item(c,r2c_user_item(own?R2C_SUMMARY_PREFIX+("\n"+summary):string(R2C_OPAQUE_COMPACTION)));
+    }else if(type=="additional_tools"){
+        //只是工具声明的载体（已在r2c_build_tools里登记），不是消息
+    }else{
+        cppJSON sys=r2c_hoisted(item);
+        if(sys){
+            r2c_flush_calls(c);
+            c.msgs.push_back(std::move(sys));
+            return;
+        }
+        bool part=r2c_is_part_type(type);//裸内容块当作一条消息
+        if(!part&&!item.has("role")&&!item.has("content")){
+            if(c.media.empty())r2c_flush_calls(c);
+            return;
+        }
+        r2c_flush_calls(c);
+        r2c_flush_media(c);
+        string role=r2c_role(item["role"].valuestring());
+        cppJSON content;
+        if(part){
+            cppJSON arr("[]");
+            arr.push_back(item);
+            content=r2c_content(arr);
+        }else content=r2c_content(item["content"]);
+        cppJSON m=r2c_msg(role,std::move(content));
+        if(role=="assistant"){
+            if(!part)r2c_add_reasoning(c.reasoning,r2c_reasoning_field(item),false);
+            r2c_attach(m,c.reasoning);
+        }else r2c_attach_prev(c);
+        r2c_push(c,std::move(m));
+    }
+}
+
+// ===== 请求转换：messages整理 =====
+static void r2c_append_context(cppJSON& m,const string& text){
+    cppJSON content=m["content"];
+    if(content.IsString())m.insert("content",content.valuestring()+(content.valuestring().empty()?"":"\n\n")+text);
+    else if(content.IsArray())content.push_back(r2c_text_part(text));
+    else m.insert("content",text);
+}
+//历史里参数不是合法JSON对象的工具调用（比如被截断）会让严格上游之后每一轮都400：调用和它的结果都改成文字留在原assistant消息里
+static void r2c_fix_invalid_calls(vector<cppJSON>& msgs){
+    vector<cppJSON> out;
+    map<string,int> owners;
+    for(auto& m:msgs){
+        if(m["role"]=="assistant"&&m["tool_calls"].IsArray()){
+            cppJSON keep("[]");
+            vector<string> notes;
+            for(cppJSON call:m["tool_calls"]){
+                cppJSON idj=call["id"],args=call["function"]["arguments"];
+                string id=idj.valuestring();
+                if(idj.IsString())owners.erase(id);//之后合法的调用可能复用同一个id
+                if(!(call["type"]=="function")||args.IsObject()||(args.IsString()&&cppJSON(args.a->valuestring).IsObject())){
+                    keep.push_back(call);
+                    continue;
+                }
+                if(!id.empty())owners[id]=out.size();
+                string name=call["function"]["name"].IsString()?call["function"]["name"].valuestring():"<unknown>";
+                notes.push_back("[Historical tool call with invalid arguments; context only, not a new tool invocation]\nname: "+name+"\ncall_id: "+(idj.IsString()?id:"<missing>")+
+                    "\narguments: "+(args.IsString()?args.valuestring():args?args.stringify_Unformatted():"<missing>"));
+            }
+            if(!notes.empty()){
+                if(keep.size())m.insert("tool_calls",std::move(keep));
+                else m.erase("tool_calls");
+                for(auto& n:notes)r2c_append_context(m,n);
+            }
+        }else if(m["role"]=="tool"&&m["tool_call_id"].IsString()){
+            auto it=owners.find(m["tool_call_id"].valuestring());
+            if(it!=owners.end()){
+                cppJSON content=m["content"];
+                r2c_append_context(out[it->second],"[Historical tool result for invalid call "+it->first+"; context only]\n"+
+                    (content.IsString()?content.valuestring():content?content.stringify_Unformatted():"<missing>"));
+                continue;
+            }
+        }
+        out.push_back(std::move(m));
+    }
+    msgs.swap(out);
+}
+static bool r2c_empty_content(const cppJSON& c){
+    return !c||c.IsNull()||(c.IsString()&&c.valuestring().empty())||(c.IsArray()&&!c.size());
+}
+static cppJSON r2c_as_parts(const cppJSON& c){
+    if(c.IsArray())return c.clone();
+    cppJSON a("[]");
+    if(c.IsString())a.push_back(r2c_text_part(c.valuestring()));
+    else a.push_back(c);
+    return a;
+}
+static void r2c_merge_content(cppJSON& target,const cppJSON& content){
+    if(r2c_empty_content(content))return;
+    cppJSON old=target["content"];
+    if(r2c_empty_content(old)){
+        target.insert("content",content);
+        return;
+    }
+    if(old.IsString()&&content.IsString()){
+        target.insert("content",old.valuestring()+"\n"+content.valuestring());
+        return;
+    }
+    cppJSON parts=r2c_as_parts(old);
+    for(cppJSON p:r2c_as_parts(content))parts.push_back(p);
+    target.insert("content",std::move(parts));
+}
+//deepseek严格校验工具结果必须紧跟在带tool_calls的assistant之后：结果没到齐前回放的assistant内容并到那条消息上
+static void r2c_coalesce_tool_turns(vector<cppJSON>& msgs){
+    vector<cppJSON> out;
+    int open=-1;
+    set<string> pend;
+    for(auto& m:msgs){
+        string role=m["role"];
+        if(role=="assistant"){
+            for(cppJSON call:m["tool_calls"])if(!call["id"].valuestring().empty())pend.insert(call["id"].valuestring());
+            if(open>=0){
+                cppJSON& t=out[open];
+                r2c_merge_content(t,m["content"]);
+                string r=m["reasoning_content"].valuestring();
+                r2c_attach_unique(t,r);
+                if(m["tool_calls"].size()){
+                    if(!t["tool_calls"].IsArray())t.insert("tool_calls",cppJSON("[]"));
+                    for(cppJSON call:m["tool_calls"])t["tool_calls"].push_back(call);
+                }
+                continue;
+            }
+            if(!pend.empty())open=out.size();
+        }else if(role=="tool"){
+            pend.erase(m["tool_call_id"].valuestring());
+            if(pend.empty())open=-1;
+        }else{
+            open=-1;
+            pend.clear();
+        }
+        out.push_back(std::move(m));
+    }
+    msgs.swap(out);
+}
+//MiniMax等只允许首条是system：开头的system合并成首条；会话中途、后面紧接user的system（codex新回合开头插的developer指令）原位改成user，
+//不拼进首条以免改动已发过的前缀导致上游缓存失效；其余中途system（夹在工具循环里）仍拼进首条
+static void r2c_collapse_system(vector<cppJSON>& msgs){
+    int n=msgs.size();
+    vector<bool> followed(n,false);
+    bool next_user=false;
+    for(int i=n-1;i>=0;i--){
+        followed[i]=next_user;
+        if(!r2c_is_system(msgs[i]))next_user=msgs[i]["role"]=="user";
+    }
+    string head;
+    vector<cppJSON> out;
+    bool seen=false;
+    out.push_back(cppJSON());//首条system的位置
+    for(int i=0;i<n;i++){
+        if(!r2c_is_system(msgs[i])){
+            seen=true;
+            out.push_back(std::move(msgs[i]));
+            continue;
+        }
+        string text=msgs[i]["content"];
+        if(r2c_blank(text))continue;
+        if(seen&&followed[i])out.push_back(r2c_msg_text("user",text));
+        else head+=(head.empty()?"":"\n\n")+text;
+    }
+    if(head.empty())out.erase(out.begin());
+    else out[0]=r2c_msg_text("system",head);
+    msgs.swap(out);
+}
+static bool r2c_o_series(const string& model){//o1/o3/o4-mini等
+    return model.size()>1&&model[0]=='o'&&isdigit((unsigned char)model[1]);
+}
+//认识的、支持reasoning_effort的模型：o系列、gpt-5及以后、grok-4.5及以后、grok-build
+static bool r2c_supports_effort(const string& model){
+    string m=r2c_lower(model);
+    if(r2c_o_series(m))return true;
+    if(r2c_starts(m,"gpt-")&&m.size()>4&&isdigit((unsigned char)m[4])&&m[4]>='5')return true;
+    if(r2c_starts(m,"grok-4.")&&m.size()>7&&isdigit((unsigned char)m[7])&&atoi(m.c_str()+7)>=5)return true;
+    return r2c_starts(m,"grok-build-");
+}
+static bool r2c_is_deepseek(const string& model){
+    string name=r2c_lower(model);
+    size_t p=name.rfind('/');
+    if(p!=string::npos)name=name.substr(p+1);
+    return name=="deepseek"||r2c_starts(name,"deepseek-");
+}
+
+void responses2completions_request(cppJSON& u,void*& internal,const char* model_name){
+    responses2completions_clean(internal);
+    r2c_state* st=new r2c_state();
+    st->created=time(0);
+    string model=model_name&&*model_name?model_name:u["model"].valuestring();
+    st->model=model;
+    internal=st;
+    cppJSON tools=r2c_build_tools(st,u),input=u["input"];
+    r2c_conv c;
+    c.st=st;
+    //instructions -> 首条system
+    string instructions=u["instructions"].valuestring();
+    for(cppJSON p:u["instructions"]){
+        string t=p["text"].IsString()?p["text"].valuestring():p.valuestring();
+        if(!t.empty())instructions+=(instructions.empty()?"":"\n\n")+t;
+    }
+    if(!instructions.empty())c.msgs.push_back(r2c_msg_text("system",instructions));
+    if(input.IsString())c.msgs.push_back(r2c_msg_text("user",input.valuestring()));
+    else if(input.IsArray())for(cppJSON item:input){
+        if(item["type"]=="compaction_trigger")st->compaction=true;
+        if(!r2c_is_result(item)&&!r2c_hoisted(item))r2c_flush_orphans(c);//非工具结果条目即回合边界
+        r2c_item(c,item);
+    }else if(input.IsObject())r2c_item(c,input);
+    r2c_flush_orphans(c);
+    r2c_flush_media(c);
+    r2c_flush_calls(c);
+    r2c_attach_prev(c);
+    r2c_fix_invalid_calls(c.msgs);
+    if(r2c_is_deepseek(model))r2c_coalesce_tool_turns(c.msgs);
+    //kimi、deepseek等思考模型要求带tool_calls的assistant消息必须有非空reasoning_content，历史里没有思考时补占位
+    for(auto& m:c.msgs)if(m["role"]=="assistant"&&m["tool_calls"].size()&&r2c_blank(m["reasoning_content"].valuestring()))m.insert("reasoning_content","tool call");
+    r2c_collapse_system(c.msgs);
+    cppJSON msgs("[]");
+    for(auto& m:c.msgs){
+        //压缩后只有图片的用户消息会变成空文本，严格上游报message content cannot be empty
+        if(m["role"]=="user"&&((m["content"].IsString()&&m["content"].valuestring().empty())||(m["content"].IsArray()&&!m["content"].size())))continue;
+        msgs.push_back(std::move(m));
+    }
+    cppJSON r("{}");
+    auto copy=[&](const char* from,const char* to){
+        if(u.has(from)&&!u[from].IsNull())r.insert(to,u[from]);
+    };
+    copy("model","model");
+    r.insert("messages",std::move(msgs));
+    copy("max_output_tokens",r2c_o_series(model)?"max_completion_tokens":"max_tokens");
+    for(const char* k:{"max_tokens","max_completion_tokens","temperature","top_p","stream"})copy(k,k);
+    if(r2c_supports_effort(model))if(u["reasoning"]["effort"].IsString())r.insert("reasoning_effort",u["reasoning"]["effort"]);
+    //压缩回合只要一段摘要，不带工具和结构化输出
+    bool has_tools=tools.size()&&!st->compaction;
+    if(has_tools){
+        r.insert("tools",std::move(tools));
+        //tool_choice: {type:function/custom/tool_search,name} -> {type:function,function:{name}}，字符串形式(auto/none/required)两边一致
+        cppJSON tc=u["tool_choice"];
+        string tct=tc["type"];
+        if(tct=="function"||tct=="custom"||tct=="tool_search"){
+            cppJSON choice("{\"type\":\"function\",\"function\":{}}");
+            choice["function"].insert("name",tct=="tool_search"?string(R2C_TOOL_SEARCH):r2c_chat_name(st,tc["name"].valuestring(),tct=="function"?tc["namespace"].valuestring():string()));
+            r.insert("tool_choice",std::move(choice));
+        }else copy("tool_choice","tool_choice");
+        copy("parallel_tool_calls","parallel_tool_calls");//没有tools时严格上游不接受这两个字段
+    }
+    for(const char* k:{"frequency_penalty","logit_bias","logprobs","metadata","n","presence_penalty","response_format","seed","service_tier","stop","stream_options","top_logprobs","user"}){
+        if(st->compaction&&!strcmp(k,"response_format"))continue;
+        copy(k,k);
+    }
+    //stream_options.reasoning_summary_delivery是responses的字段，严格上游收到会422
+    if(r["stream_options"].IsObject()){
+        r["stream_options"].erase("reasoning_summary_delivery");
+        if(!r["stream_options"].size())r.erase("stream_options");
+    }
+    u.replace(r);
+}
+
+// ===== 响应转换 completions -> responses =====
+static ll r2c_num(const cppJSON& v){
+    return v.IsNumber()&&v.valuedouble()>0?(ll)v.valuedouble():0;
+}
+//completions的usage -> responses的usage，两边的input都含缓存
+static cppJSON r2c_usage(const cppJSON& u){
+    ll input=r2c_num(u.has("prompt_tokens")?u["prompt_tokens"]:u["input_tokens"]),output=r2c_num(u.has("completion_tokens")?u["completion_tokens"]:u["output_tokens"]);
+    ll cached=0,write=0;
+    //显式0按未上报处理继续往后找（部分中转把靠前的字段写死为0），最后是deepseek文档里的prompt_cache_hit_tokens
+    for(cppJSON v:{u["cache_read_input_tokens"],u["prompt_tokens_details"]["cached_tokens"],u["input_tokens_details"]["cached_tokens"],u["prompt_cache_hit_tokens"]})if(!cached)cached=r2c_num(v);
+    for(cppJSON v:{u["cache_creation_input_tokens"],u["input_tokens_details"]["cache_write_tokens"],u["prompt_tokens_details"]["cache_write_tokens"]})if(v.IsNumber())write=r2c_num(v);
+    cppJSON r("{\"input_tokens_details\":{}}");
+    r.insert("input_tokens",(double)input);
+    r["input_tokens_details"].insert("cached_tokens",(double)cached);
+    if(write)r["input_tokens_details"].insert("cache_write_tokens",(double)write);
+    r.insert("output_tokens",(double)output);
+    cppJSON details=u["completion_tokens_details"].IsObject()?u["completion_tokens_details"].clone():cppJSON("{}");
+    if(!details.has("reasoning_tokens"))details.insert("reasoning_tokens",0.0);
+    r.insert("output_tokens_details",std::move(details));
+    r.insert("total_tokens",(double)(u["total_tokens"].IsNumber()?r2c_num(u["total_tokens"]):input+output));
+    return r;
+}
+static string r2c_response_id(const string& id){
+    return r2c_starts(id,"resp_")?id:"resp_"+id;
+}
+//message条目的id必须以msg_开头，否则codex回放给原生responses上游时会被拒
+static string r2c_message_id(const string& response_id){
+    return "msg_"+(r2c_starts(response_id,"resp_")?response_id.substr(5):response_id);
+}
+//思考条目的id：rs_<回复id>_<输出序号>，末尾带序号才不会被官方当成自己签发的去回查
+static string r2c_reasoning_id(const string& response_id,int oi){
+    return "rs_"+response_id+"_"+to_string(oi);
+}
+static bool r2c_is_custom(r2c_state* st,const string& chat_name){
+    auto it=st->tools.find(chat_name);
+    return it!=st->tools.end()&&it->second.kind==2;
+}
+//custom工具的arguments是{"input":"..."}，取回原始字符串
+static string r2c_custom_input(const string& args){
+    if(r2c_blank(args))return string();
+    cppJSON a(args.c_str());
+    return a.IsObject()&&a["input"].IsString()?a["input"].valuestring():args;
+}
+//completions的工具调用 -> responses的function_call/custom_tool_call/tool_search_call条目，名字按请求时的登记还原
+static cppJSON r2c_call_item(r2c_state* st,const string& call_id,const char* status,const string& chat_name,const string& args,const string& reasoning){
+    auto it=st->tools.find(chat_name);
+    int kind=it==st->tools.end()?0:it->second.kind;
+    cppJSON item("{}");
+    if(kind!=3)item.insert("id",(kind==2?"ctc_":"fc_")+call_id);
+    item.insert("type",kind==3?"tool_search_call":kind==2?"custom_tool_call":"function_call");
+    item.insert("status",status);
+    item.insert("call_id",call_id);
+    if(kind==3){
+        item.insert("execution","client");
+        cppJSON parsed(args.c_str());
+        if(r2c_blank(args))parsed=cppJSON("{}");
+        else if(!parsed.IsObject()){
+            parsed=cppJSON("{}");
+            parsed.insert("query",args);
+        }
+        item.insert("arguments",std::move(parsed));
+    }else if(kind==2){
+        item.insert("name",it->second.name);
+        item.insert("input",r2c_custom_input(args));
+    }else{
+        item.insert("name",it==st->tools.end()?chat_name:it->second.name);
+        item.insert("arguments",args);
+        if(it!=st->tools.end()&&!it->second.ns.empty())item.insert("namespace",it->second.ns);
+    }
+    string r=r2c_trim(reasoning);
+    if(!r.empty())item.insert("reasoning_content",r);
+    return item;
+}
+//上游的各种错误体 -> responses的 {error:{message,type,code,param}}，保留type供下游判断rate_limit_error等
+static cppJSON r2c_error(const cppJSON& body){
+    cppJSON src=body["error"]?body["error"]:cppJSON(body.a,false);
+    string message;
+    for(cppJSON v:{src["message"],src["detail"],src["status_msg"],src["base_resp"]["status_msg"],cppJSON(src.a,false)})if(message.empty()&&v.IsString())message=v.valuestring();
+    if(message.empty())message=src.stringify_Unformatted();//提取不出文本就把整个JSON带回去，方便排查
+    cppJSON r("{\"error\":{}}");
+    cppJSON e=r["error"];
+    e.insert("message",message);
+    e.insert("type",src["type"].IsString()?src["type"].valuestring():"upstream_error");
+    //gemini超长时只给数字码，codex只认context_length_exceeded才会触发压缩
+    if(r2c_lower(message).find("input token count exceeds the maximum number of tokens allowed")!=string::npos)e.insert("code","context_length_exceeded");
+    else e.insert("code",src.has("code")?src["code"]:src["base_resp"]["status_code"]);
+    e.insert("param",src["param"]);
+    return r;
+}
+
+// ----- 内联<think>拆分（MiniMax、deepseek系等把思考写在正文开头） -----
+static const char* R2C_OPEN[2]={"<think>","<thinking>"};
+static const char* R2C_CLOSE[2]={"</think>","</thinking>"};
+static const char* R2C_SEP="\r\n";//标签与内容之间的分隔符只认换行，空格可能是正文缩进
+static bool r2c_strip_open(const string& text,string& rest){
+    string t=r2c_ltrim(text);
+    for(const char* o:R2C_OPEN)if(r2c_starts(t,o)){
+        rest=t.substr(strlen(o));
+        return true;
+    }
+    return false;
+}
+static size_t r2c_find_close(const string& text,size_t& len){//最早出现的闭合标签，容忍开闭不配对
+    size_t best=string::npos;
+    for(const char* c:R2C_CLOSE){
+        size_t p=text.find(c);
+        if(p<best){
+            best=p;
+            len=strlen(c);
+        }
+    }
+    return best;
+}
+static string r2c_rtrim_sep(const string& s){
+    size_t e=s.find_last_not_of(R2C_SEP);
+    return e==string::npos?string():s.substr(0,e+1);
+}
+static string r2c_ltrim_sep(const string& s){
+    size_t b=s.find_first_not_of(R2C_SEP);
+    return b==string::npos?string():s.substr(b);
+}
+//非流式：正文开头的think块拆成(思考,正文)；开头不是think块或没闭合时返回false
+static bool r2c_split_think(const string& text,string& thinking,string& answer){
+    string body;
+    size_t len=0;
+    if(!r2c_strip_open(text,body))return false;
+    size_t p=r2c_find_close(body,len);
+    if(p==string::npos)return false;
+    thinking=r2c_ltrim_sep(r2c_rtrim_sep(body.substr(0,p)));
+    answer=r2c_ltrim_sep(body.substr(p+len));
+    return true;
+}
+static void r2c_think_text(r2c_state* st,const string& delta,string& text){
+    if(!st->tstrip){
+        text+=delta;
+        return;
+    }
+    size_t b=delta.find_first_not_of(R2C_SEP);
+    if(b==string::npos)return;//整个增量都是分隔符，正文还没开始
+    st->tstrip=false;
+    text+=delta.substr(b);
+}
+//思考态推进：闭合标签完整出现就拆块转正文；否则除了可能是闭合标签前缀的短尾，思考内容全部即时下发
+static void r2c_think_drain(r2c_state* st,string& thinking,string& text){
+    string& buf=st->tbuf;
+    if(st->tstrip){
+        buf.erase(0,min(buf.find_first_not_of(R2C_SEP),buf.size()));
+        if(buf.empty())return;
+        st->tstrip=false;
+    }
+    size_t len=0,p=r2c_find_close(buf,len);
+    if(p!=string::npos){
+        string b;
+        b.swap(buf);
+        st->tmode=2;
+        st->tstrip=true;
+        thinking+=r2c_rtrim_sep(b.substr(0,p));
+        r2c_think_text(st,b.substr(p+len),text);
+        return;
+    }
+    size_t partial=0;
+    for(const char* c:R2C_CLOSE)for(size_t n=strlen(c)-1;n>partial;n--)if(buf.size()>=n&&buf.compare(buf.size()-n,n,c,n)==0){
+        partial=n;
+        break;
+    }
+    size_t keep=r2c_rtrim_sep(buf.substr(0,buf.size()-partial)).size();
+    thinking+=buf.substr(0,keep);
+    buf.erase(0,keep);
+}
+//喂入一个content增量，得到思考增量和正文增量
+static void r2c_think_push(r2c_state* st,const string& delta,string& thinking,string& text){
+    if(st->tmode==2)return r2c_think_text(st,delta,text);
+    st->tbuf+=delta;
+    if(st->tmode==1)return r2c_think_drain(st,thinking,text);
+    string t=r2c_ltrim(st->tbuf),rest;
+    if(t.empty())return;
+    if(r2c_strip_open(st->tbuf,rest)){
+        st->tmode=1;
+        st->tstrip=true;
+        st->tbuf=rest;
+        return r2c_think_drain(st,thinking,text);
+    }
+    for(const char* o:R2C_OPEN)if(t.size()<strlen(o)&&!strncmp(o,t.c_str(),t.size()))return;//可能是开标签的前缀，继续等
+    st->tmode=2;
+    text+=st->tbuf;
+    st->tbuf.clear();
+}
+//边界（工具调用/结束）冲刷残留：没闭合的think块按思考下发，检测中的缓冲按正文下发
+static void r2c_think_flush(r2c_state* st,string& thinking,string& text){
+    (st->tmode==1?thinking:text)+=st->tbuf;
+    st->tbuf.clear();
+    st->tmode=2;
+    st->tstrip=false;
+}
+
+// ----- responses的SSE事件 -----
+static cppJSON r2c_event(const char* type){
+    cppJSON d("{}");
+    d.insert("type",type);
+    return d;
+}
+static cppJSON r2c_item_event(const char* type,int oi,const string& item_id){
+    cppJSON d=r2c_event(type);
+    d.insert("item_id",item_id);
+    d.insert("output_index",(double)oi);
+    return d;
+}
+static void r2c_emit(string& out,const cppJSON& d){
+    out+="event: "+d["type"].valuestring()+"\ndata: "+d.stringify_Unformatted()+"\n\n";
+}
+static void r2c_emit_item(string& out,const char* type,int oi,const cppJSON& item){
+    cppJSON d=r2c_event(type);
+    d.insert("output_index",(double)oi);
+    d.insert("item",item);
+    r2c_emit(out,d);
+}
+static cppJSON r2c_response(r2c_state* st,const char* status,bool with_output){
+    cppJSON r("{}");
+    r.insert("id",st->id);
+    r.insert("object","response");
+    r.insert("created_at",(double)st->created);
+    r.insert("status",status);
+    r.insert("model",st->model);
+    r.insert("output",cppJSON("[]"));
+    if(with_output){
+        stable_sort(st->out.begin(),st->out.end(),[](const pair<int,cppJSON>& a,const pair<int,cppJSON>& b){return a.first<b.first;});
+        for(auto& i:st->out)r["output"].push_back(i.second);
+    }
+    r.insert("usage",st->usage?st->usage.clone():r2c_usage(cppJSON()));
+    return r;
+}
+static void r2c_emit_response(string& out,r2c_state* st,const char* type,cppJSON&& response){
+    cppJSON d=r2c_event(type);
+    d.insert("response",std::move(response));
+    r2c_emit(out,d);
+}
+static void r2c_start(string& out,r2c_state* st){
+    if(st->started)return;
+    st->started=true;
+    r2c_emit_response(out,st,"response.created",r2c_response(st,"in_progress",false));
+    r2c_emit_response(out,st,"response.in_progress",r2c_response(st,"in_progress",false));
+}
+static void r2c_failed(string& out,r2c_state* st,cppJSON&& error){
+    cppJSON code=error["code"];
+    if(code&&!code.IsString()&&!code.IsNull())error.insert("code",code.stringify_Unformatted());//codex只认字符串的code
+    st->completed=true;
+    cppJSON response=r2c_response(st,"failed",true);
+    response.insert("error",std::move(error));
+    r2c_emit_response(out,st,"response.failed",std::move(response));
+}
+static void r2c_failed_text(string& out,r2c_state* st,const string& message,const char* type){
+    cppJSON e("{}");
+    e.insert("message",message);
+    e.insert("type",type);
+    r2c_failed(out,st,std::move(e));
+}
+static void r2c_reasoning_delta(string& out,r2c_state* st,const string& delta){
+    r2c_part& p=st->reasoning;
+    if(p.done)return;//思考条目已经收尾（正文或工具调用已开始），之后的思考只记到工具调用上
+    if(!p.added){
+        p.added=true;
+        p.oi=st->next_oi++;
+        p.id=r2c_reasoning_id(st->id,p.oi);
+        cppJSON item("{\"type\":\"reasoning\",\"status\":\"in_progress\",\"summary\":[]}");
+        item.insert("id",p.id);
+        r2c_emit_item(out,"response.output_item.added",p.oi,item);
+        cppJSON d=r2c_item_event("response.reasoning_summary_part.added",p.oi,p.id);
+        d.insert("summary_index",0.0);
+        d.insert("part",cppJSON("{\"type\":\"summary_text\",\"text\":\"\"}"));
+        r2c_emit(out,d);
+    }
+    p.text+=delta;
+    cppJSON d=r2c_item_event("response.reasoning_summary_text.delta",p.oi,p.id);
+    d.insert("summary_index",0.0);
+    d.insert("delta",delta);
+    r2c_emit(out,d);
+}
+static void r2c_finalize_reasoning(string& out,r2c_state* st){
+    r2c_part& p=st->reasoning;
+    if(!p.added||p.done)return;
+    p.done=true;
+    cppJSON part("{\"type\":\"summary_text\"}"),item("{\"type\":\"reasoning\",\"summary\":[]}");
+    part.insert("text",p.text);
+    item.insert("id",p.id);
+    item["summary"].push_back(part);
+    cppJSON d=r2c_item_event("response.reasoning_summary_text.done",p.oi,p.id);
+    d.insert("summary_index",0.0);
+    d.insert("text",p.text);
+    r2c_emit(out,d);
+    d=r2c_item_event("response.reasoning_summary_part.done",p.oi,p.id);
+    d.insert("summary_index",0.0);
+    d.insert("part",std::move(part));
+    r2c_emit(out,d);
+    r2c_emit_item(out,"response.output_item.done",p.oi,item);
+    st->out.emplace_back(p.oi,std::move(item));
+}
+static cppJSON r2c_out_text(const string& text){
+    cppJSON part("{\"type\":\"output_text\",\"annotations\":[]}");
+    part.insert("text",text);
+    return part;
+}
+static void r2c_text_delta(string& out,r2c_state* st,const string& delta){
+    r2c_part& p=st->text;
+    if(!p.added){
+        p.added=true;
+        p.oi=st->next_oi++;
+        p.id=r2c_message_id(st->id);
+        cppJSON item("{\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}");
+        item.insert("id",p.id);
+        r2c_emit_item(out,"response.output_item.added",p.oi,item);
+        cppJSON d=r2c_item_event("response.content_part.added",p.oi,p.id);
+        d.insert("content_index",0.0);
+        d.insert("part",r2c_out_text(""));
+        r2c_emit(out,d);
+    }
+    p.text+=delta;
+    cppJSON d=r2c_item_event("response.output_text.delta",p.oi,p.id);
+    d.insert("content_index",0.0);
+    d.insert("delta",delta);
+    r2c_emit(out,d);
+}
+static void r2c_finalize_text(string& out,r2c_state* st){
+    r2c_part& p=st->text;
+    if(!p.added||p.done)return;
+    p.done=true;
+    cppJSON item("{\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[]}");
+    item.insert("id",p.id);
+    item["content"].push_back(r2c_out_text(p.text));
+    cppJSON d=r2c_item_event("response.output_text.done",p.oi,p.id);
+    d.insert("content_index",0.0);
+    d.insert("text",p.text);
+    r2c_emit(out,d);
+    d=r2c_item_event("response.content_part.done",p.oi,p.id);
+    d.insert("content_index",0.0);
+    d.insert("part",r2c_out_text(p.text));
+    r2c_emit(out,d);
+    r2c_emit_item(out,"response.output_item.done",p.oi,item);
+    st->out.emplace_back(p.oi,std::move(item));
+}
+//思考片段逐个追加到同一个reasoning条目，正文开始时才收尾
+static void r2c_emit_split(string& out,r2c_state* st,const string& thinking,const string& text){
+    if(!thinking.empty())r2c_reasoning_delta(out,st,thinking);
+    if(text.empty())return;
+    r2c_finalize_reasoning(out,st);
+    r2c_text_delta(out,st,text);
+}
+static void r2c_flush_think(string& out,r2c_state* st){
+    string thinking,text;
+    r2c_think_flush(st,thinking,text);
+    r2c_emit_split(out,st,thinking,text);
+}
+static void r2c_thinking(string& out,r2c_state* st,const string& delta){
+    r2c_reasoning_delta(out,st,delta);
+    if(r2c_blank(delta))return;
+    for(auto& kv:st->calls)if(!kv.second.done)kv.second.reasoning+=kv.second.reasoning.empty()?r2c_ltrim(delta):delta;
+}
+static void r2c_args_delta(string& out,const r2c_call& s,const string& delta){
+    cppJSON d=r2c_item_event("response.function_call_arguments.delta",s.oi,s.item_id);
+    d.insert("delta",delta);
+    r2c_emit(out,d);
+}
+static void r2c_add_call(string& out,r2c_state* st,r2c_call& s){
+    s.added=true;
+    s.oi=st->next_oi++;
+    s.item_id=(r2c_is_custom(st,s.name)?"ctc_":"fc_")+s.call_id;
+    r2c_emit_item(out,"response.output_item.added",s.oi,r2c_call_item(st,s.call_id,"in_progress",s.name,"",s.reasoning));
+}
+//按index连续放行已拿到id和name的调用，身份片段晚到也不会打乱顺序
+static void r2c_flush_ready_calls(string& out,r2c_state* st){
+    for(;;){
+        auto it=st->calls.find(st->next_call);
+        if(it==st->calls.end())break;
+        r2c_call& s=it->second;
+        if(!s.added&&!s.done){
+            if(s.call_id.empty()||s.name.empty())break;
+            r2c_add_call(out,st,s);
+            if(!s.args.empty()&&!r2c_is_custom(st,s.name))r2c_args_delta(out,s,s.args);
+        }
+        st->next_call++;
+    }
+}
+static void r2c_call_delta(string& out,r2c_state* st,const cppJSON& tc,const string& reasoning){
+    ll key;
+    string id=tc["id"];
+    if(tc["index"].IsNumber())key=(ll)tc["index"].valuedouble();
+    else{
+        //部分中转不发index：只有带着没见过的非空id才算新调用，其余归入最后一个调用（宁可并行调用坍缩成一个，也不把续帧炸成多个条目）
+        key=st->calls.empty()?0:st->calls.rbegin()->first;
+        if(!id.empty()&&!st->calls.empty()){
+            bool found=false;
+            for(auto& kv:st->calls)if(kv.second.call_id==id){
+                key=kv.first;
+                found=true;
+                break;
+            }
+            if(!found)key++;
+        }
+    }
+    r2c_call& s=st->calls[key];
+    cppJSON fn=tc["function"];
+    string name=fn["name"],args=fn["arguments"];
+    if(!id.empty())s.call_id=id;
+    if(!name.empty())s.name=name;
+    s.args+=args;
+    if(tc["extra_content"].IsObject()&&tc["extra_content"].size())s.extra=tc["extra_content"].clone();
+    if(s.reasoning.empty())s.reasoning=reasoning;
+    if(!args.empty()&&s.added&&!r2c_is_custom(st,s.name))r2c_args_delta(out,s,args);
+    r2c_flush_ready_calls(out,st);
+}
+static void r2c_finalize_calls(string& out,r2c_state* st){
+    for(auto& kv:st->calls){
+        r2c_call& s=kv.second;
+        if(s.done)continue;
+        s.done=true;
+        if(r2c_blank(s.name)){//没有函数名的调用对应不到任何工具，丢弃
+            st->dropped++;
+            continue;
+        }
+        if(!s.added){
+            if(s.call_id.empty())s.call_id="call_"+to_string(kv.first);
+            r2c_add_call(out,st,s);
+        }
+        string args=r2c_blank(s.args)?"{}":s.args;
+        cppJSON item=r2c_call_item(st,s.call_id,"completed",s.name,args,s.reasoning);
+        if(s.extra)item.insert("extra_content",s.extra);
+        if(r2c_is_custom(st,s.name)){//custom工具的输入要等参数收全才能取出来，一次性下发
+            string input=r2c_custom_input(args);
+            cppJSON d=r2c_item_event("response.custom_tool_call_input.delta",s.oi,s.item_id);
+            d.insert("delta",input);
+            if(!input.empty())r2c_emit(out,d);
+            d=r2c_item_event("response.custom_tool_call_input.done",s.oi,s.item_id);
+            d.insert("input",input);
+            r2c_emit(out,d);
+        }else{
+            cppJSON d=r2c_item_event("response.function_call_arguments.done",s.oi,s.item_id);
+            d.insert("arguments",args);
+            r2c_emit(out,d);
+        }
+        r2c_emit_item(out,"response.output_item.done",s.oi,item);
+        st->out.emplace_back(s.oi,std::move(item));
+    }
+}
+//压缩回合的摘要：所有message条目的output_text
+static string r2c_summary(const vector<pair<int,cppJSON>>& items){
+    string r;
+    for(auto& i:items)if(i.second["type"]=="message")for(cppJSON p:i.second["content"]){
+        string t=r2c_trim(p["type"]=="output_text"?p["text"].valuestring():string());
+        if(!t.empty())r+=(r.empty()?"":"\n\n")+t;
+    }
+    return r;
+}
+static cppJSON r2c_compaction_item(const string& summary){
+    cppJSON item("{\"type\":\"compaction\"}");
+    item.insert("id","cmp_"+r2c_hex(32));
+    item.insert("encrypted_content",R2C_COMPACT_PREFIX+r2c_b64_encode(summary));
+    return item;
+}
+//压缩回合非正常结束的原因，正常结束返回空串
+static string r2c_compaction_incomplete(const string& finish){
+    string f=r2c_lower(r2c_trim(finish));
+    if(f.empty()||f=="stop"||f=="end_turn"||f=="stop_sequence")return string();
+    if(f=="length"||f=="max_tokens"||f=="model_context_window_exceeded")return "max_output_tokens";
+    if(f=="content_filter"||f=="sensitive"||f=="refusal")return "content_filter";
+    return r2c_trim(finish);
+}
+static void r2c_finalize(string& out,r2c_state* st){
+    if(st->completed)return;
+    r2c_start(out,st);
+    r2c_flush_think(out,st);
+    r2c_finalize_reasoning(out,st);
+    r2c_finalize_text(out,st);
+    r2c_finalize_calls(out,st);
+    if(st->compaction){
+        //在completed之前交回唯一一个compaction条目；截断或没有摘要时报可重试的错误，不能让codex装上半截或空的摘要
+        string reason=r2c_compaction_incomplete(st->finish),summary=r2c_summary(st->out);
+        if(!reason.empty()){
+            cppJSON response=r2c_response(st,"incomplete",true);
+            response.insert("incomplete_details",cppJSON("{}"));
+            response["incomplete_details"].insert("reason",reason);
+            st->completed=true;
+            return r2c_emit_response(out,st,"response.incomplete",std::move(response));
+        }
+        if(summary.empty())return r2c_failed_text(out,st,"Upstream returned no summary text for the compaction turn","compaction_summary_empty");
+        cppJSON item=r2c_compaction_item(summary);
+        int oi=st->next_oi++;
+        r2c_emit_item(out,"response.output_item.done",oi,item);
+        st->out.emplace_back(oi,std::move(item));
+        st->completed=true;
+        return r2c_emit_response(out,st,"response.completed",r2c_response(st,"completed",true));
+    }
+    bool incomplete=st->finish=="length";
+    bool has_call=false;
+    for(auto& i:st->out)if(i.second.has("call_id"))has_call=true;
+    //丢弃过工具调用且一个都没剩下时如实报错，否则codex收到"完成但没有工具调用"的回合会静默收尾；截断(length)的回合不算
+    if(!incomplete&&st->dropped&&!has_call)return r2c_failed_text(out,st,"Upstream returned "+to_string(st->dropped)+" tool call(s) without a function name, leaving no usable tool call in this turn","upstream_tool_call_dropped");
+    cppJSON response=r2c_response(st,incomplete?"incomplete":"completed",true);
+    if(incomplete)response.insert("incomplete_details",cppJSON("{\"reason\":\"max_output_tokens\"}"));
+    st->completed=true;
+    r2c_emit_response(out,st,"response.completed",std::move(response));
+}
+//{"type":"thinking"}段的思考文本：thinking是字符串或TextChunk数组（Mistral）
+static string r2c_thinking_part(const cppJSON& part){
+    cppJSON t=part["thinking"];
+    string r=t.valuestring();
+    for(cppJSON c:t)r+=c["text"].valuestring();
+    return r;
+}
+static void r2c_chunk(string& out,r2c_state* st,const cppJSON& a){
+    if(!a["id"].valuestring().empty())st->id=r2c_response_id(a["id"].valuestring());
+    if(!a["model"].valuestring().empty())st->model=a["model"].valuestring();
+    if(r2c_num(a["created"]))st->created=r2c_num(a["created"]);
+    r2c_start(out,st);
+    if(a["usage"].IsObject())st->usage=r2c_usage(a["usage"]);
+    cppJSON choice=a["choices"][0],delta=choice["delta"];
+    if(!choice)return;
+    string reasoning=r2c_reasoning_field(delta);
+    if(!reasoning.empty())r2c_thinking(out,st,reasoning);
+    //content可能是分段数组（Mistral的thinking/text段），按顺序处理
+    auto content=[&](const string& text){
+        string thinking,body;
+        if(!text.empty())r2c_think_push(st,text,thinking,body);
+        r2c_emit_split(out,st,thinking,body);
+    };
+    if(delta["content"].IsString())content(delta["content"].valuestring());
+    for(cppJSON p:delta["content"]){
+        if(p["type"]=="text"||p["type"]=="output_text")content(p["text"].valuestring());
+        else if(p["type"]=="thinking"&&!r2c_thinking_part(p).empty())r2c_thinking(out,st,r2c_thinking_part(p));
+    }
+    if(delta["tool_calls"].IsArray()){
+        r2c_flush_think(out,st);
+        string for_call=r2c_trim(st->reasoning.text);
+        r2c_finalize_reasoning(out,st);
+        for(cppJSON tc:delta["tool_calls"])r2c_call_delta(out,st,tc,for_call);
+    }
+    if(choice["finish_reason"].IsString()){
+        st->finish=choice["finish_reason"].valuestring();
+        st->has_finish=true;
+    }
+}
+//一行SSE（completions格式）-> 若干个responses事件（每个事件 event行+data行+空行）
+static void r2c_sse_line(string& resp,r2c_state* st){
+    string line;
+    line.swap(resp);
+    if(line.empty()){//流结束
+        if(st->completed)return;
+        if(st->has_finish)return r2c_finalize(resp,st);//上游没发[DONE]
+        bool substantive=!r2c_blank(st->text.text)||!r2c_blank(st->reasoning.text)||!r2c_blank(st->tbuf)||!st->out.empty()||!st->calls.empty();
+        if(!substantive)return r2c_failed_text(resp,st,"Upstream Chat Completions stream ended before sending finish_reason","stream_truncated");
+        st->finish="length";//有内容但没等到finish_reason：按截断收尾
+        return r2c_finalize(resp,st);
+    }
+    while(!line.empty()&&(line.back()=='\n'||line.back()=='\r'))line.pop_back();
+    if(line.empty()){//上游的事件分隔空行不透传，自己的事件自带空行
+        st->event.clear();
+        return;
+    }
+    if(st->completed)return;
+    if(r2c_starts(line,"event:")){
+        st->event=r2c_trim(line.substr(6));
+        return;
+    }
+    if(!r2c_starts(line,"data:"))return;
+    string data=r2c_trim(line.substr(5));
+    if(data=="[DONE]")return r2c_finalize(resp,st);
+    cppJSON a(data.c_str());
+    if(!a.IsObject())return;
+    if(st->event=="error"||a.has("error"))return r2c_failed(resp,st,r2c_error(a)["error"].clone());
+    r2c_chunk(resp,st,a);
+}
+//非流式 chat.completion -> response
+static void r2c_whole(string& resp,r2c_state* st){
+    cppJSON a(resp.c_str());
+    if(!a.IsObject())return;
+    if(!a["choices"].IsArray()&&a["data"]["choices"].IsArray()){//有的中转把整个响应包在data里，顶层的非null字段优先
+        cppJSON inner=a["data"].clone();
+        for(cppJSON f:a)if(!f.IsNull()&&f.namestring()!="data"&&f.namestring()!="choices")inner.insert(f.a->string,f);
+        a=std::move(inner);
+    }
+    cppJSON choice=a["choices"][0],msg=choice["message"];
+    if(!msg.IsObject()||(a["error"]&&!a["error"].IsNull())){//错误体（含MiniMax的base_resp等非标形式）
+        resp=r2c_error(a).stringify_Unformatted();
+        return;
+    }
+    st->id=r2c_response_id(a["id"].valuestring().empty()?"r2c":a["id"].valuestring());
+    if(!a["model"].valuestring().empty())st->model=a["model"].valuestring();
+    if(r2c_num(a["created"]))st->created=r2c_num(a["created"]);
+    st->usage=r2c_usage(a["usage"]);
+    st->finish=choice["finish_reason"].valuestring();
+    //思考：专用字段 > 分段content里的thinking段 > 正文开头的<think>块
+    string reasoning=r2c_reasoning_field(msg),text=msg["content"].valuestring(),thinking,answer;
+    cppJSON content("[]");
+    if(r2c_split_think(text,thinking,answer)){
+        text=answer;
+        if(reasoning.empty())reasoning=thinking;
+    }
+    if(!text.empty())content.push_back(r2c_out_text(text));
+    string part_thinking;
+    for(cppJSON p:msg["content"]){
+        string t=p["type"];
+        if((t=="text"||t=="output_text")&&!p["text"].valuestring().empty())content.push_back(r2c_out_text(p["text"].valuestring()));
+        else if(t=="thinking")part_thinking+=r2c_thinking_part(p);
+        else if(t=="refusal"&&!p["refusal"].valuestring().empty()){
+            cppJSON b("{\"type\":\"refusal\"}");
+            b.insert("refusal",p["refusal"].valuestring());
+            content.push_back(std::move(b));
+        }
+    }
+    if(reasoning.empty())reasoning=part_thinking;
+    if(!msg["refusal"].valuestring().empty()){
+        cppJSON b("{\"type\":\"refusal\"}");
+        b.insert("refusal",msg["refusal"].valuestring());
+        content.push_back(std::move(b));
+    }
+    if(!reasoning.empty()){
+        cppJSON item("{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\"}]}");
+        item.insert("id",r2c_reasoning_id(st->id,0));
+        item["summary"][0].insert("text",reasoning);
+        st->out.emplace_back(st->next_oi++,std::move(item));
+    }
+    if(content.size()){
+        cppJSON item("{\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\"}");
+        item.insert("id",r2c_message_id(st->id));
+        item.insert("content",std::move(content));
+        st->out.emplace_back(st->next_oi++,std::move(item));
+    }
+    int index=0,kept=0;
+    auto add_call=[&](const string& id,const cppJSON& fn,const cppJSON& extra){
+        int i=index++;
+        if(r2c_blank(fn["name"].valuestring())){
+            st->dropped++;
+            return;
+        }
+        cppJSON item=r2c_call_item(st,id.empty()?"call_"+to_string(i):id,"completed",fn["name"].valuestring(),r2c_args(fn["arguments"]),reasoning);
+        if(extra.IsObject()&&extra.size())item.insert("extra_content",extra);
+        st->out.emplace_back(st->next_oi++,std::move(item));
+        kept++;
+    };
+    for(cppJSON tc:msg["tool_calls"])add_call(tc["id"].valuestring(),tc["function"],tc["extra_content"]);
+    if(!msg["tool_calls"].IsArray()&&msg["function_call"].IsObject())add_call(msg["function_call"]["id"].valuestring(),msg["function_call"],cppJSON());//旧格式
+    bool incomplete=st->finish=="length";
+    if(!incomplete&&st->dropped&&!kept){//同流式：丢弃过工具调用且一个都没剩下时如实报错
+        cppJSON e("{\"error\":{\"type\":\"upstream_tool_call_dropped\",\"code\":null,\"param\":null}}");
+        e["error"].insert("message","Upstream returned "+to_string(st->dropped)+" tool call(s) without a function name, leaving no usable tool call in this turn");
+        resp=e.stringify_Unformatted();
+        return;
+    }
+    if(st->compaction&&!incomplete&&!r2c_summary(st->out).empty())st->out.emplace_back(st->next_oi++,r2c_compaction_item(r2c_summary(st->out)));
+    cppJSON r=r2c_response(st,incomplete?"incomplete":"completed",true);
+    if(incomplete)r.insert("incomplete_details",cppJSON("{\"reason\":\"max_output_tokens\"}"));
+    resp=r.stringify_Unformatted();
+}
+
+void responses2completions_response(string& resp,void* internal,bool issse){
+    r2c_state local;
+    r2c_state* st=internal?(r2c_state*)internal:&local;
+    if(!st->created)st->created=time(0);
+    if(issse)r2c_sse_line(resp,st);
+    else r2c_whole(resp,st);
+}
+
+void responses2completions_clean(void* internal){
+    delete (r2c_state*)internal;
+}
