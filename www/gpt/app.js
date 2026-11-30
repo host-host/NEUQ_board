@@ -322,6 +322,7 @@ async function sendMessage() {//发送消息的核心入口
         stream_options: {include_usage: true},
         enable_thinking: true
     };
+    bodyData.keeptitle = true;
     if (selectButton.dataset.provider) bodyData.nit_web_provider = selectButton.dataset.provider;
     const maxTokens = Number(requestSettings.max_tokens);
     if (Number.isInteger(maxTokens) && maxTokens > 0) {

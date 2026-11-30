@@ -448,7 +448,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         return http_send(a,H400 Hc0 Hjson,b.c_str(),b.size());
     }
     pro_ret proret;
-    bool web=!strncmp(a->get,"POST /api/",10);
+    bool keeptitle=req["keeptitle"]==true;
     string provider=req["nit_web_provider"].valuestring();
     if(!provider.empty())proret=gotprovider(p,config,model,provider.c_str());
     else proret=gotprovider(p,config,model);
@@ -472,7 +472,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
                 gpt6_flush(&b);
             }
         }
-        if(!web&&b.send){//网页端阻塞到标题创建完成
+        if(!keeptitle&&b.send){//网页端阻塞到标题创建完成
             close(a->cl);
             a->cl=0;
         }

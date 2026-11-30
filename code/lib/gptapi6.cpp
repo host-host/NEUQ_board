@@ -500,6 +500,7 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
     cppJSON u(message);
     u.erase("nit_web_provider");//自定义字段
+    u.erase("keeptitle");//自定义字段
     if(conf["fmap"][format].IsString()){
         if(strcmp(format,"completions")==0&&realf=="claude"){
             completions2claude_request(u,ans.internal);
