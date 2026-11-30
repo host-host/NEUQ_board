@@ -828,7 +828,6 @@ static bool r2c_is_deepseek(const string& model){
 }
 
 void responses2completions_request(cppJSON& u,void*& internal,const char* model_name){
-    responses2completions_clean(internal);
     r2c_state* st=new r2c_state();
     st->created=time(0);
     string model=model_name&&*model_name?model_name:u["model"].valuestring();
@@ -1555,11 +1554,9 @@ static void r2c_whole(string& resp,r2c_state* st){
 void responses2completions_response(string& resp,void* internal,bool issse){
     r2c_state local;
     r2c_state* st=internal?(r2c_state*)internal:&local;
+    bool end=resp.empty();//空串表示结束：流式输出收尾，然后释放internal
     if(!st->created)st->created=time(0);
     if(issse)r2c_sse_line(resp,st);
-    else r2c_whole(resp,st);
-}
-
-void responses2completions_clean(void* internal){
-    delete (r2c_state*)internal;
+    else if(!end)r2c_whole(resp,st);
+    if(end)delete (r2c_state*)internal;
 }

@@ -12,7 +12,6 @@ struct gpt6_ret{
     http_para*a;
     void *internal;
     void(*change_response)(std::string& resp,void* internal,bool issse);
-    void(*change_clean)(void* internal);
     const char* format;
     cppJSON append;
     long long used_tokens;

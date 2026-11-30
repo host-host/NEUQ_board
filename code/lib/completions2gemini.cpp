@@ -177,7 +177,6 @@ static bool c2g_need_json_schema(const cppJSON& s){
 }
 
 void completions2gemini_request(cppJSON& u,void*& internal,const char* model){
-    completions2gemini_clean(internal);
     c2g_state* st=new c2g_state();
     st->created=time(0);
     st->model=u["model"].valuestring();
@@ -542,11 +541,9 @@ static void c2g_whole(string& resp,c2g_state* st){
 void completions2gemini_response(string& resp,void* internal,bool issse){
     c2g_state local;
     c2g_state* st=internal?(c2g_state*)internal:&local;
+    bool end=resp.empty();//空串表示结束：流式输出收尾，然后释放internal
     if(!st->created)st->created=time(0);
     if(issse)c2g_sse_line(resp,st);
-    else c2g_whole(resp,st);
-}
-
-void completions2gemini_clean(void* internal){
-    delete (c2g_state*)internal;
+    else if(!end)c2g_whole(resp,st);
+    if(end)delete (c2g_state*)internal;
 }

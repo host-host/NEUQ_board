@@ -359,7 +359,6 @@ void gpt6_parse2(gpt6_ret* ans,string &tmp,bool issse){
     if(ans->a)ans->ca+=tmp;
 }
 void gpt6_parse(gpt6_ret* ans,string tmp,bool issse){//处理 append used_tokens input output cache makecache first response_id
-    while(!tmp.empty()&&tmp.back()=='\r')tmp.pop_back();
     if(ans->change_response)ans->change_response(tmp,ans->internal,issse);
     if(ans->change_response&&issse){
         size_t u;
@@ -507,7 +506,6 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
         if(strcmp(format,"completions")==0&&realf=="claude"){
             completions2claude_request(u,ans.internal);
             ans.change_response=completions2claude_response;
-            ans.change_clean=completions2claude_clean;
         }
         if(strcmp(format,"completions")==0&&realf=="gemini"){
             if(!(u["stream"]==true)){//gemini的流式与否由端点决定，非流式换成generateContent
@@ -516,17 +514,14 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
             }
             completions2gemini_request(u,ans.internal,model);
             ans.change_response=completions2gemini_response;
-            ans.change_clean=completions2gemini_clean;
         }
         if(strcmp(format,"completions")==0&&realf=="responses"){
             completions2responses_request(u,ans.internal,model);
             ans.change_response=completions2responses_response;
-            ans.change_clean=completions2responses_clean;
         }
         if(strcmp(format,"responses")==0&&realf=="completions"){
             responses2completions_request(u,ans.internal,model);
             ans.change_response=responses2completions_response;
-            ans.change_clean=responses2completions_clean;
         }
     }
     for(auto i:conf["append"])u.insert(i.a->string,i);//执行消息内容追加
@@ -572,7 +567,7 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
     curl_easy_cleanup(curl);
     if(ans.issse==1)gpt6_parse(&ans,ans.body,false);
     if(!ans.bodydelta.empty())gpt6_parse(&ans,ans.bodydelta,true);
-    if(ans.change_response&&ans.issse==2)gpt6_parse(&ans,"",true);//空串通知转换器流结束
+    if(ans.change_response)gpt6_parse(&ans,"",ans.issse==2);//空串通知转换器结束并释放internal
     if(ans.httpcode/100==5||ans.httpcode==429)ans.stable=ans.httpcode+1000;
     if(ans.curlcode!=0)ans.stable=1000;
     if(ans.last_ns==0)ans.stable=3000;//没有响应体
@@ -581,7 +576,6 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
     if(ans.used_tokens)ans.stable=ans.stable<=1?1/*正常*/:0/*有花费并且有问题，需要写日志人工看看*/;
     if(ans.send==0&&ans.stable==1)ans.send=1;
     gpt6_flush(&ans);
-    if(ans.change_clean)ans.change_clean(ans.internal);
     return ans;
 }
 string gpt6_request_model(http_para* a,const cppJSON& request,const string& format) {

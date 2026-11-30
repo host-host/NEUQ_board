@@ -200,7 +200,6 @@ static string c2c_effort(string e){
 }
 
 void completions2claude_request(cppJSON& u,void*& internal){
-    completions2claude_clean(internal);
     c2c_state* st=new c2c_state();
     st->created=time(0);
     st->model=u["model"].valuestring();
@@ -496,11 +495,9 @@ static void c2c_whole(string& resp,c2c_state* st){
 void completions2claude_response(string& resp,void* internal,bool issse){
     c2c_state local;
     c2c_state* st=internal?(c2c_state*)internal:&local;
+    bool end=resp.empty();//空串表示结束：流式输出收尾，然后释放internal
     if(!st->created)st->created=time(0);
     if(issse)c2c_sse_line(resp,st);
-    else c2c_whole(resp,st);
-}
-
-void completions2claude_clean(void* internal){
-    delete (c2c_state*)internal;
+    else if(!end)c2c_whole(resp,st);
+    if(end)delete (c2c_state*)internal;
 }
