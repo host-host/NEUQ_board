@@ -8,29 +8,34 @@ SRC_CPP = $(wildcard code/lib/*.cpp)
 OBJS = $(patsubst code/lib/%.c, build/%.o, $(SRC_C)) \
        $(patsubst code/lib/%.cpp, build/%.o, $(SRC_CPP))
 
-LIB_HDRS = $(wildcard code/lib/*.h)
-
 SRC_MAIN = $(wildcard code/*.cpp)
-
+MAIN_OBJS = $(patsubst code/%.cpp, build/%.main.o, $(SRC_MAIN))
 BINS = $(patsubst code/%.cpp, build/%, $(SRC_MAIN))
+DEPS = $(OBJS:.o=.d) $(MAIN_OBJS:.o=.d)
 
 all: $(BINS)
 
 build:
 	@mkdir -p build
 
-build/%.o: code/lib/%.c $(LIB_HDRS) | build
-	$(CC) $(CFLAGS) -c $< -o $@
+build/%.o: code/lib/%.c build/%.d | build
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
-build/%.o: code/lib/%.cpp $(LIB_HDRS) | build
-	$(CXX) $(CFLAGS) -c $< -o $@
+build/%.o: code/lib/%.cpp build/%.d | build
+	$(CXX) $(CFLAGS) -MMD -MP -c $< -o $@
 
-build/%: code/%.cpp $(OBJS) $(LIB_HDRS) | build
-	$(CXX) $(filter-out $(LIB_HDRS), $^) -o $@ $(CFLAGS) $(LDFLAGS)
+build/%.main.o: code/%.cpp build/%.main.d | build
+	$(CXX) $(CFLAGS) -MMD -MP -c $< -o $@
+
+build/%: build/%.main.o $(OBJS) | build
+	$(CXX) $^ -o $@ $(CFLAGS) $(LDFLAGS)
+
+$(DEPS): ;
+include $(wildcard $(DEPS))
 
 clean:
 	rm -rf build
 
-.PRECIOUS: build/%.o
+.PRECIOUS: build/%.o build/%.main.o
 
 .PHONY: all clean
