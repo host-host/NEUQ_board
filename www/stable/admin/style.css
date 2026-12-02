@@ -28,11 +28,12 @@ select:focus, #refreshButton:focus-visible, .grant-open-button:focus-visible { b
 .filter-control { display:grid; gap:6px; color:var(--muted); font-size:12px; }
 .filter-control input { width:100%; min-width:0; height:38px; padding:0 10px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); outline:0; }
 .filter-control input:focus { border-color:var(--accent); }
-.filter-actions { display:flex; gap:8px; }
+.filter-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .filter-actions button { height:38px; padding:0 14px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); cursor:pointer; }
 .filter-actions button:hover { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
 .filter-actions .primary-button { border-color:var(--accent); background:var(--accent); color:#fff; }
 .filter-actions .primary-button:hover { background:#c2410c; color:#fff; }
+.log-totals { display:grid; gap:2px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .table-wrap { overflow:auto; border:1px solid var(--line); }
 table { width:100%; min-width:1320px; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
 th { position:sticky; top:0; z-index:1; padding:10px 12px; background:#f5f5f4; color:var(--muted); font-size:12px; font-weight:600; text-align:left; white-space:nowrap; }

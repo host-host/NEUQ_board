@@ -7,6 +7,8 @@ const errorState = document.getElementById('errorState');
 const logLoadState = document.getElementById('logLoadState');
 const logLoadMessage = document.getElementById('logLoadMessage');
 const retryLogsButton = document.getElementById('retryLogs');
+const totalCostOutput = document.getElementById('logTotalCost');
+const totalProfitOutput = document.getElementById('logTotalProfit');
 const tokenTooltip = document.getElementById('tokenBreakdownTooltip');
 const filterForm = document.getElementById('filterForm');
 const userFilterInput = document.getElementById('userFilter');
@@ -27,6 +29,8 @@ const CNY_PER_MILLION_CREDITS = 0.3;
 let logStart = -1;
 let logLoading = false;
 let logCount = 0;
+let totalCost = 0;
+let totalProfit = 0;
 let requestId = 0;
 let activeFilters = {};
 
@@ -39,18 +43,31 @@ function formatQuota(value) {
     return Number.isFinite(quota) ? new Intl.NumberFormat('zh-CN').format(Math.trunc(quota)) : '-';
 }
 
+function isNonnegativeAmount(value) {
+    return Number.isFinite(value) && value >= 0;
+}
+
 function formatCost(value) {
-    if (!Number.isFinite(value) || value < 0) return '-';
+    if (!isNonnegativeAmount(value)) return '-';
     if (value > 0 && value < 0.0000001) return '<¥0.0000001';
     return '¥' + new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 7}).format(value);
 }
 
-function formatProfit(log) {
+function calculateProfit(log) {
     const usage = chargedUsage(log);
-    if (!Number.isFinite(usage) || usage < 0 || !Number.isFinite(log.cost) || log.cost < 0) return '-';
-    const profit = usage / 1000000 * CNY_PER_MILLION_CREDITS - log.cost;
+    if (!isNonnegativeAmount(usage) || !isNonnegativeAmount(log.cost)) return NaN;
+    return usage / 1000000 * CNY_PER_MILLION_CREDITS - log.cost;
+}
+
+function formatProfit(profit) {
+    if (!Number.isFinite(profit)) return '-';
     if (profit < 0 && profit > -0.0000001) return '>-¥0.0000001';
     return (profit < 0 ? '-' : '') + formatCost(Math.abs(profit));
+}
+
+function updateLogTotals() {
+    totalCostOutput.textContent = formatCost(tableContent.hidden ? 0 : totalCost);
+    totalProfitOutput.textContent = formatProfit(tableContent.hidden ? 0 : totalProfit);
 }
 
 function formatTokenDetail(value) {
@@ -129,6 +146,7 @@ function showState(element) {
     [tableContent, loadingState, emptyState, loginState, permissionState, errorState].forEach(item => {
         item.hidden = item !== element;
     });
+    updateLogTotals();
 }
 
 function appendTextCell(row, value, className = '') {
@@ -264,10 +282,13 @@ function renderRows(items) {
         appendTextCell(row, formatDuration(log.total));
         appendTextCell(row, formatTps(log));
         appendTextCell(row, formatTokens(chargedUsage(log)));
+        const profit = calculateProfit(log);
         appendTextCell(row, formatCost(log.cost));
-        appendTextCell(row, formatProfit(log));
+        appendTextCell(row, formatProfit(profit));
         appendInfoCell(row, log.info);
         body.appendChild(row);
+        if (isNonnegativeAmount(log.cost)) totalCost += log.cost;
+        if (Number.isFinite(profit)) totalProfit += profit;
     }
 }
 
@@ -411,6 +432,8 @@ async function loadLogs(append = false) {
     if (!append) {
         logStart = -1;
         logCount = 0;
+        totalCost = 0;
+        totalProfit = 0;
         document.getElementById('logBody').replaceChildren();
         showState(loadingState);
     }
@@ -441,7 +464,8 @@ async function loadLogs(append = false) {
         }
         renderRows(data.item);
         logLoadMessage.textContent = logStart === -1 ? '已加载全部记录' : '继续向下滚动加载更多';
-        if (!append) showState(tableContent);
+        if (append) updateLogTotals();
+        else showState(tableContent);
     } catch (error) {
         if (id !== requestId) return;
         if (append) {
