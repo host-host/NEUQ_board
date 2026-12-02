@@ -1,4 +1,6 @@
 #include "gptapi5.h"
+#include "yyjson.h"
+#include "json.h"
 #include "gptapi4.h"
 #include "cppJSON.h"
 #include "gptapi6.h"
@@ -628,18 +630,22 @@ void gpt5_models(http_para* a) {
 void gpt5_model_list(http_para* a) {
     user_* p=getuser(a->get);
     int bj=p&&(p->admin&2);
-    cppJSON config=cppJSON::from_file(CONFIG);
-    if(!config)return http_send(a,Hok Hc0 Htxt,"can not read gpt4.json.",0);
+    json_doc conf_d(CONFIG);
+    char *ans=0;
     if(!bj){
-        config.erase("title");
-        for(cppJSON provider:config["provider"]) {
-            cppJSON item("{}");
-            if(provider.has("public"))item.insert("public",provider["public"]);
-            if(provider.has("price"))item.insert("price",provider["price"]);
+        json_mut conf=conf_d;
+        conf.erase("title");
+        for (json_obj_iter entry(conf["provider"]); entry.next(); ){
+            json_mut provider=entry.value();
+            json_mut item=conf_d.make_object();
+            item.insert("public",provider["public"]);
+            item.insert("price",provider["price"]);
             provider.replace(item);
         }
-    }
-    http_send(a,Hok Hjson Hc0,config.stringify_Unformatted().c_str(),0);
+        ans=conf.stringify();
+    }else ans=conf_d.stringify();
+    http_send(a,Hok Hjson Hc0,ans?ans:R"({"error":{"message":"gpt4.json error"}})",0);
+    free(ans);
 }
 bool local_request(http_para* a){
     char c=a->get[a->n];
