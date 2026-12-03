@@ -358,7 +358,7 @@ void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,
     if(!localtime_r(&now,&local_time))return;
     char timestamp[32];
     if(!strftime(timestamp,sizeof(timestamp),"%Y-%m-%d_%H-%M-%S.txt",&local_time))return;
-    string directory="/web/log/"+string(ans->format);
+    string directory="/web/res/log";
     string filename=directory+"/"+timestamp;
     mkdir(directory.c_str(),0700);
     string content;

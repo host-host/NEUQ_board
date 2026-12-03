@@ -120,7 +120,7 @@ int http_start(struct http *a,in_addr_t in_addr,int port){
     addr.sin_port=htons(port);
     addr.sin_addr.s_addr=htonl(in_addr);
     if(bind(sock,(struct sockaddr*)&addr,sizeof(addr))<0)return 162;
-    if(listen(sock,5)<0)return 163;
+    if(listen(sock,64)<0)return 163;
     struct timeval acto={1,0};
     setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,(char*)&acto,sizeof(acto));
 	pthread_t thread_id;

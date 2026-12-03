@@ -16,7 +16,7 @@
 using namespace std;
 #define CONFIG "/web/res/pri/gpt4.json"
 #define QUESTION "/web/res/pri/gpt5.json"
-#define LOGDIR "/web/log/autotest"
+#define LOGDIR "/web/res/autotest"
 #define DENY(H,message) http_send(a,H Hjson Hc0,"{\"error\":{\"message\":\"" message "\"}}",0)
 struct autotest_item{
     double vtime;//测试间隔（小时），0不测
