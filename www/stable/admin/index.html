@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>全用户 API 日志</title>
-    <link rel="stylesheet" href="style.css?v=1119v1">
+    <link rel="stylesheet" href="style.css?v=1202v1">
     <script src="/auth.js?v=0910v2" defer></script>
 </head>
 <body>
@@ -53,6 +53,10 @@
                 <div class="filter-actions">
                     <button id="applyFilterButton" class="primary-button" type="submit">筛选</button>
                     <button id="clearFilterButton" type="button">清空</button>
+                    <div class="log-totals" aria-live="polite" aria-atomic="true">
+                        <span>总成本：<span id="logTotalCost">¥0.00</span></span>
+                        <span>总利润：<span id="logTotalProfit">¥0.00</span></span>
+                    </div>
                 </div>
             </form>
 
@@ -155,6 +159,6 @@
             </footer>
         </form>
     </dialog>
-    <script src="app.js?v=1119v1"></script>
+    <script src="app.js?v=1202v1"></script>
 </body>
 </html>
