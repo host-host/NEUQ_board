@@ -91,6 +91,7 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
         if(type=="response.output_item.done")ans->append.push_back(a["item"].clone());
         if(type=="response.completed"){
             ans->response_id=a["response"]["id"];
+            ans->websearch=a["response"]["tool_usage"]["web_search"]["num_requests"].valuedouble();
             f(ans,a["response"]["usage"]);
             if(ans->isauto)resp="data: "+a.stringify_Unformatted()+"\n";
         }
