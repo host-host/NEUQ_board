@@ -26,7 +26,7 @@
         const officialMultiplier = multiplier(official);
         const providerMultiplier = multiplier(price);
         const fields = ['per', 'token'].includes(official.format) ? ['input']
-            : ['input', 'output', 'cache', 'makecache', 'makecache_1h', 'websearch'];
+            : ['input', 'output', 'cache', 'makecache', 'makecache_1h'];
         const columns = value => value.format === 'lengthdouble' ? [value, value.newprice] : [value];
         const officialColumns = columns(official);
         const providerColumns = columns(price);
