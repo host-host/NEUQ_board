@@ -441,28 +441,67 @@ static void gpt6_chat_res2recon(cppJSON& request){
         if(item.has("tool_calls")&&!item.has("reasoning_content"))item.insert("reasoning_content","");
     }
 }
-static void gpt6_responses_sum2rea(cppJSON& request){//这个函数ai写的！
-    if(!request["input"].IsArray())return;
-    for(cppJSON item:request["input"]){
-        if(!(item["type"]=="reasoning")||!item["summary"].IsArray())continue;
-        cppJSON content=item["content"];
-        if(content&&!content.IsNull()&&!content.IsArray())continue;
-        bool has_reasoning=false;
-        for(cppJSON part:content)if(part["type"]=="reasoning_text"&&!part["text"].valuestring().empty())has_reasoning=true;
-        if(has_reasoning)continue;//已有原生推理正文，不用摘要覆盖或重复追加
-        cppJSON converted=content.IsArray()?content.clone():cppJSON("[]"),remaining("[]");
-        bool changed=false;
-        for(cppJSON part:item["summary"]){
-            if(part["type"]=="summary_text"&&!part["text"].valuestring().empty()){
-                cppJSON text("{\"type\":\"reasoning_text\"}");
-                text.insert("text",part["text"].valuestring());
-                converted.push_back(std::move(text));
-                changed=true;
-            }else remaining.push_back(part.clone());
+static bool gpt6_responses_reasoning(cppJSON item){
+    cppJSON content=item["content"];
+    if(content&&!content.IsNull()&&!content.IsArray())return false;
+    for(cppJSON part:content)if(part["type"]=="reasoning_text"&&!part["text"].valuestring().empty())return true;
+    if(!item["summary"].IsArray())return false;
+    cppJSON converted=content.IsArray()?content.clone():cppJSON("[]"),remaining("[]");
+    bool changed=false;
+    for(cppJSON part:item["summary"]){
+        if(part["type"]=="summary_text"&&!part["text"].valuestring().empty()){
+            cppJSON text("{\"type\":\"reasoning_text\"}");
+            text.insert("text",part["text"].valuestring());
+            converted.push_back(std::move(text));
+            changed=true;
+        }else remaining.push_back(part.clone());
+    }
+    if(!changed)return false;
+    item.insert("content",std::move(converted));
+    item.insert("summary",std::move(remaining));
+    return true;
+}
+static void gpt6_responses_sum2rea(cppJSON& request){
+    cppJSON input=request["input"],empty_reasoning;
+    if(!input.IsArray())return;
+    bool has_reasoning=false,in_tool_calls=false;
+    int index=-1,msg_index=-1;//msg_index：本轮首条assistant消息的位置，推理必须排在它前面
+    for(cppJSON item:input){
+        ++index;
+        string type=item["type"];
+        if(type=="function_call"||type=="custom_tool_call"){
+            if(!in_tool_calls&&!has_reasoning){
+                cppJSON content("[{\"type\":\"reasoning_text\",\"text\":\"tool call\"}]");
+                if(empty_reasoning){
+                    if(empty_reasoning["content"].IsArray())empty_reasoning["content"].push_back(content[0]);
+                    else empty_reasoning.insert("content",std::move(content));
+                }else{
+                    cppJSON reasoning("{\"type\":\"reasoning\",\"summary\":[]}");
+                    reasoning.insert("content",std::move(content));
+                    if(cJSON_InsertItemInArray(input.a,msg_index>=0?msg_index:index,reasoning.a)){
+                        reasoning.a=nullptr;
+                        ++index;
+                    }
+                }
+            }
+            in_tool_calls=true;
+            has_reasoning=false;
+            empty_reasoning=cppJSON();
+            msg_index=-1;
+        }else{
+            in_tool_calls=false;
+            if(type=="reasoning"){
+                if(gpt6_responses_reasoning(item)){
+                    if(msg_index<0)has_reasoning=true;//排在assistant消息之后的推理deepseek不认
+                }else if(msg_index<0&&(!item["content"]||item["content"].IsNull()||item["content"].IsArray()))empty_reasoning=item;
+            }else if(item["role"]=="assistant"){
+                if(msg_index<0&&!has_reasoning)msg_index=index;
+            }else{
+                has_reasoning=false;
+                empty_reasoning=cppJSON();
+                msg_index=-1;
+            }
         }
-        if(!changed)continue;//缺少摘要时不伪造推理内容
-        item.insert("content",std::move(converted));
-        item.insert("summary",std::move(remaining));
     }
 }
 gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON conf,const char* format,bool send_before_first,ll fakewant,bool hasmakecache,bool isauto){
