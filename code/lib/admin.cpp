@@ -123,6 +123,8 @@ void admin_log_list(http_para* a){
     if(!(p->admin&2))return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"Permission denied.\"}}",0);
     cppJSON req(a->get+a->n),ans(R"({"end":{},"item":[]})");
     cppJSON start=req["start"],end=ans["end"],items=ans["item"];
+    double requested_limit=req["limit"].valuedouble();
+    int limit=requested_limit>=1?(requested_limit>500?500:(int)requested_limit):100;
     long long from=req["from"].valuedouble(),to=req["to"].valuedouble();
     string user_query=req["user"].valuestring();
     cppJSON model=req["model"],excluded=req["exclude_users"];
@@ -167,7 +169,7 @@ void admin_log_list(http_para* a){
         end.insert(key,(double)index);
         logs.push({value,index,std::move(userid),std::move(username)});
     }
-    for(int count=0;count<100&&!logs.empty();count++){
+    for(int count=0;count<limit&&!logs.empty();count++){
         admin_log_cursor current=logs.top();
         logs.pop();
         items.push_back(admin_log_json(current));

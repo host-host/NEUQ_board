@@ -27,6 +27,7 @@ const closeGrantDialogButton = document.getElementById('closeGrantDialogButton')
 const cancelGrantButton = document.getElementById('cancelGrantButton');
 const CNY_PER_MILLION_CREDITS = 0.3;
 let logStart = -1;
+let logLimit = 100;
 let logLoading = false;
 let logCount = 0;
 let totalCost = 0;
@@ -424,6 +425,7 @@ async function submitGrant() {
 async function loadLogs(append = false) {
     if (append && (logLoading || logStart === -1)) return;
     const id = ++requestId;
+    const limit = append ? Math.min(logLimit + 100, 500) : 100;
     logLoading = true;
     logObserver.disconnect();
     logLoadState.classList.remove('error');
@@ -441,7 +443,7 @@ async function loadLogs(append = false) {
         const response = await fetch('/api/gpt5_admin_log_list', {
             method:'POST',
             headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({start: logStart, ...activeFilters})
+            body:JSON.stringify({start: logStart, limit, ...activeFilters})
         });
         const text = await response.text();
         if (id !== requestId) return;
@@ -455,6 +457,7 @@ async function loadLogs(append = false) {
             throw new Error(message || `请求失败（HTTP ${response.status}）`);
         }
         logStart = data.end;
+        logLimit = limit;
         logCount += data.item.length;
         const filtered = Object.keys(activeFilters).length ? ' · 筛选结果' : '';
         document.getElementById('recordSummary').textContent = `已加载 ${formatTokens(logCount)} 条 · 按时间倒序${filtered} · 活跃连接 ${formatTokens(data.active)}`;

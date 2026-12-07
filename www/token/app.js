@@ -13,7 +13,7 @@
         page: '', account: null, models: null, accountStatus: 'loading', modelStatus: 'loading',
         accountError: '', modelError: '', modelType: 'text', pending: 0, saving: false,
         accountRequest: 0, modelRequest: 0, stabilityRequest: 0, userRequest: 0, loggingOut: false,
-        logRequest: 0, logStart: -1, logs: [], logLoaded: false, logLoading: false, logError: ''
+        logRequest: 0, logStart: -1, logLimit: 100, logs: [], logLoaded: false, logLoading: false, logError: ''
     };
     const numberFormat = new Intl.NumberFormat('zh-CN');
     const overviewUsage = {request: 0, status: 'idle', key: '', rows: [], error: '', period: 'all', day: 0};
@@ -1278,6 +1278,7 @@
         if (append && state.logStart < 0) return;
         const id = ++state.logRequest;
         const start = append ? state.logStart : -1;
+        const limit = append ? Math.min(state.logLimit + 100, 500) : 100;
         state.logLoading = true;
         state.logError = '';
         if (!append) {
@@ -1294,9 +1295,10 @@
         updateLogLoading();
         await busy(async () => {
             try {
-                const data = await api('/api/gpt5_log_list', {start});
+                const data = await api('/api/gpt5_log_list', {start, limit});
                 if (id !== state.logRequest) return;
                 state.logStart = data.end;
+                state.logLimit = limit;
                 state.logs.push(...data.item);
                 state.logLoaded = true;
                 if (!state.logs.length) {

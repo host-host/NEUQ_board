@@ -124,10 +124,12 @@ void gpt4_asklog(http_para* a) {
     if(!p)return my_http_error(a,"Please log in first.");
     cppJSON req(a->get+a->n),ans(R"({"end":0,"item":[]})"),ite=ans["item"];
     int i=req["start"].valuedouble();
+    int limit=req["limit"].valuedouble();
+    if(limit>500)limit=500;
     reslogs* logs=(reslogs*)ndb2_got(log_db,p->userid,0);
     int n=logs?logs->n:0;
     if(i<0||i>=n)i=n-1;
-    for(int start=i;i>=0&&i>start-100;i--){
+    for(int start=i;i>=0&&i>start-limit;i--){
         cppJSON item("{}");
         item.insert("model",logs->a[i].model);
         if(!logs->a[i].isauto)item.insert("provider",logs->a[i].provider);
