@@ -2,6 +2,7 @@
 #define NEUQ_JSON_H
 
 #include "yyjson.h"
+#include <string>
 
 struct json_doc;
 struct json_const;
@@ -25,6 +26,9 @@ struct json_doc {
     yyjson_inline json_mut parse(const char *data);
     yyjson_inline json_mut make_object();
     yyjson_inline json_mut make_array();
+    yyjson_inline json_mut make_null();
+    yyjson_inline json_mut make_str(const char *data);
+    yyjson_inline json_mut make_str(const char *data,size_t len);
     yyjson_inline yyjson_mut_val* make(const char* v) {
         return yyjson_mut_strcpy(mdoc,v);
     }
@@ -140,6 +144,9 @@ struct json_const {
     yyjson_inline char *stringify_formatted() const {
         return yyjson_val_write(val,YYJSON_WRITE_PRETTY,0);
     }
+    yyjson_inline bool write_file(FILE* fp,bool formatted=false) const {
+        return yyjson_val_write_fp(fp,val,formatted?YYJSON_WRITE_PRETTY:0,0,0);
+    }
 };
 
 struct json_mut {
@@ -183,6 +190,11 @@ struct json_mut {
         yyjson_mut_val *copy=f->make(src);
         return yyjson_mut_arr_append(val,copy);
     }
+    template<class T>
+    yyjson_inline bool push_front(const T& src) {
+        yyjson_mut_val *copy=f->make(src);
+        return yyjson_mut_arr_prepend(val,copy);
+    }
     yyjson_inline bool insert_move_unsafe(const char *key,const json_mut& src) {
         yyjson_mut_val *name=yyjson_mut_strcpy(f->mdoc,key);
         return yyjson_mut_obj_add(val,name,src.val);
@@ -192,6 +204,9 @@ struct json_mut {
     }
     yyjson_inline json_mut pop_back() {
         return {yyjson_mut_arr_remove_last(val),f};
+    }
+    yyjson_inline json_mut pop_front() {
+        return {yyjson_mut_arr_remove_first(val),f};
     }
     yyjson_inline json_mut erase(size_t id) {
         return {yyjson_mut_arr_remove(val,id),f};
@@ -234,6 +249,9 @@ struct json_mut {
     yyjson_inline long long valueint() const {
         return yyjson_mut_is_int(val)?(long long)yyjson_mut_get_sint(val):(long long)yyjson_mut_get_num(val);
     }
+    yyjson_inline const char * valuestring() const {
+        return yyjson_mut_get_str(val);
+    }
     yyjson_inline bool operator==(const char *value) const {
         return yyjson_mut_equals_str(val,value);
     }
@@ -271,6 +289,9 @@ struct json_mut {
     }
     yyjson_inline char *stringify_formatted() const {
         return yyjson_mut_val_write(val,YYJSON_WRITE_PRETTY,0);
+    }
+    yyjson_inline bool write_file(FILE* fp,bool formatted=false) const {
+        return yyjson_mut_val_write_fp(fp,val,formatted?YYJSON_WRITE_PRETTY:0,0,0);
     }
 };
 
@@ -410,6 +431,15 @@ yyjson_inline json_mut json_doc::make_object() {
 }
 yyjson_inline json_mut json_doc::make_array() {
     return json_mut{yyjson_mut_arr(mdoc),this};
+}
+yyjson_inline json_mut json_doc::make_null() {
+    return json_mut{yyjson_mut_null(mdoc),this};
+}
+yyjson_inline json_mut json_doc::make_str(const char *data) {
+    return json_mut{yyjson_mut_strcpy(mdoc,data),this};
+}
+yyjson_inline json_mut json_doc::make_str(const char *data,size_t len) {
+    return json_mut{yyjson_mut_strncpy(mdoc,data,len),this};
 }
 yyjson_inline yyjson_mut_val* json_doc::make(const json_mut& v) {
     return yyjson_mut_val_mut_copy(mdoc,v.val);

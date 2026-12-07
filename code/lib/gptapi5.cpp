@@ -1,5 +1,4 @@
 #include "gptapi5.h"
-#include "yyjson.h"
 #include "json.h"
 #include "gptapi4.h"
 #include "cppJSON.h"
@@ -12,6 +11,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <algorithm>
+#include <cerrno>
 #include <cctype>
 #include <climits>
 #include <cstddef>
@@ -353,52 +353,53 @@ double gpt5_cost(gpt6_ret* usage,const cppJSON& price,reslog* rl) {//填充倍�
 }
 void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,string&provider,bool isauto){
     if(!ans||!ans->format||!ans->format[0])return;
-    time_t now=time(0);
+    long long now_ms=gpt6_now_ns()/1000000LL;
+    time_t now=now_ms/1000;
     struct tm local_time;
     if(!localtime_r(&now,&local_time))return;
     char timestamp[32];
-    if(!strftime(timestamp,sizeof(timestamp),"%Y-%m-%d_%H-%M-%S.txt",&local_time))return;
+    size_t len=strftime(timestamp,sizeof(timestamp),"%Y-%m-%d_%H-%M-%S",&local_time);
+    if(!len)return;
+    snprintf(timestamp+len,sizeof(timestamp)-len,".%03lld",now_ms%1000);
     string directory="/web/res/log";
     string filename=directory+"/"+timestamp;
     mkdir(directory.c_str(),0700);
-    string content;
-    content.reserve(256+ans->header.size()+ans->body.size()+ans->bodydelta.size());
-    auto field=[&content](const char* name,const string& value){
-        content+=name;
-        content+='=';
-        content+=value;
-        content+='\n';
-    };
-    field("format",ans->format);
-    field("append",ans->append.stringify_Unformatted());
-    field("used_tokens",to_string(ans->used_tokens));
-    field("input",to_string(ans->input));
-    field("output",to_string(ans->output));
-    field("cache",to_string(ans->cache));
-    field("makecache",to_string(ans->makecache));
-    field("makecache_1h",to_string(ans->makecache_1h));
-    field("websearch",to_string(ans->websearch));
-    field("costcache",to_string(ans->costcache));
-    field("costmakecache",to_string(ans->costmakecache));
-    field("costmakecache_1h",to_string(ans->costmakecache_1h));
-    field("start",to_string(ans->start_ns/1000000000LL));
-    field("first",to_string(ans->first_ns/1000000000LL));
-    field("last",to_string(ans->last_ns/1000000000LL));
-    field("end",to_string(ans->end_ns/1000000000LL));
-    field("curlcode",to_string(ans->curlcode));
-    field("upload_bytes",to_string(ans->upload_bytes));
-    field("httpcode",to_string(ans->httpcode));
-    field("issse",to_string(ans->issse));
-    field("response_id",ans->response_id);
-    field("model",model);
-    field("user",name);
-    field("provider",provider);
-    field("stable",to_string(ans->stable));
-    field("req",message);
-    field("res",'\n'+ans->header+ans->body);
-    FILE* fout=fopen(filename.c_str(),"a");
+    json_doc doc;
+    json_mut log=doc.make_object();
+    log.insert("format",ans->format);
+    string append_text=ans->append.stringify_Unformatted();
+    json_mut append=doc.parse(append_text.c_str());
+    log.insert_move_unsafe("append",append);
+    log.insert("used_tokens",ans->used_tokens);
+    log.insert("input",ans->input);
+    log.insert("output",ans->output);
+    log.insert("cache",ans->cache);
+    log.insert("makecache",ans->makecache);
+    log.insert("makecache_1h",ans->makecache_1h);
+    log.insert("websearch",ans->websearch);
+    log.insert("costcache",ans->costcache);
+    log.insert("costmakecache",ans->costmakecache);
+    log.insert("costmakecache_1h",ans->costmakecache_1h);
+    log.insert("start",ans->start_ns);
+    log.insert("first",ans->first_ns);
+    log.insert("last",ans->last_ns);
+    log.insert("end",ans->end_ns);
+    log.insert("curlcode",ans->curlcode);
+    log.insert("upload_bytes",ans->upload_bytes);
+    log.insert("httpcode",ans->httpcode);
+    log.insert("issse",ans->issse);
+    log.insert("response_id",ans->response_id.c_str());
+    log.insert("model",model);
+    log.insert("user",name);
+    log.insert("provider",provider.c_str());
+    log.insert("stable",ans->stable);
+    log.insert("req",message);
+    log.insert_move_unsafe("res_header",doc.make_str(ans->header.data(),ans->header.size()));
+    log.insert_move_unsafe("res_body",doc.make_str(ans->body.data(),ans->body.size()));
+    FILE* fout=fopen((filename+".json").c_str(),"wx");
+    for(int index=1;!fout&&errno==EEXIST;index++)fout=fopen((filename+"_"+to_string(index)+".json").c_str(),"wx");
     if(fout){
-        fwrite(content.data(),1,content.size(),fout);
+        log.write_file(fout);
         fclose(fout);
     }
 }
