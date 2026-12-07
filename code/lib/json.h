@@ -291,7 +291,9 @@ struct json_mut {
         return yyjson_mut_val_write(val,YYJSON_WRITE_PRETTY,0);
     }
     yyjson_inline bool write_file(FILE* fp,bool formatted=false) const {
-        return yyjson_mut_val_write_fp(fp,val,formatted?YYJSON_WRITE_PRETTY:0,0,0);
+        yyjson_write_flag flags=formatted?YYJSON_WRITE_PRETTY:0;
+        yyjson_write_err error;
+        return yyjson_mut_val_write_fp(fp,val,flags,0,&error)||(error.code==YYJSON_WRITE_ERROR_INVALID_STRING&&yyjson_mut_val_write_fp(fp,val,flags|YYJSON_WRITE_ALLOW_INVALID_UNICODE,0,0));
     }
 };
 
