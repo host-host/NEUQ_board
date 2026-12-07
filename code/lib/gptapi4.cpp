@@ -163,12 +163,12 @@ void gpt4_asklog(http_para* a) {
     http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
 }
 void gpt4_addlog(const char* userid,const reslog* rl,const char* info) {
-    char id[10]={0};
+    char id[12]={0};
     if(info&&*info){
-        mylib_random_string(id,9);
         size_t size=strlen(info)+1;
+        mylib_myhash(info,size-1,id,12);
         char* c=(char*)ndb2_got(loginfo_db,id,size);
-        if(c)memcpy(c,info,size);
+        if(c&&!c[0])memcpy(c,info,size);
     }
     reslogs* logs;
     retry:

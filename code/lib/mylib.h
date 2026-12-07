@@ -15,6 +15,7 @@ extern "C" {
 #define ADD(a,b) __atomic_add_fetch(a,b,__ATOMIC_SEQ_CST)
 size_t mylib_random_string(char* out,size_t length);
 void mylib_sha256(const void* data,size_t length,char out[44]);
+void mylib_myhash(const char* s,size_t n,char* out,size_t outlen);
 size_t utf8_substr(const char *c,size_t n);
 
 #ifdef __cplusplus
