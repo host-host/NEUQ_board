@@ -49,7 +49,8 @@ struct reslog{
     int costcache,costmakecache,costmakecache_1h;
     char other0[128-12-12];
     char isauto;
-    char other1,other2;//保留
+    unsigned char finish_reason;
+    char other2;//保留
     char isswitch;//1表示本次请求为auto请求并且失败了被下一个渠道自动切换
     int cachereturn_refund;//真实退还金额，以这个为准
     long long useage;//事实扣费数额

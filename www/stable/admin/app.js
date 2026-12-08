@@ -166,17 +166,18 @@ function statusMeta(value) {
     return {label:'待检查', className:'unknown'};
 }
 
-function appendStatusCell(row, stable) {
+function appendStatusCell(row, stable, finishReason) {
     const meta = statusMeta(stable);
     const cell = document.createElement('td');
     const label = document.createElement('span');
     label.className = `status-label ${meta.className}`;
     label.textContent = meta.label;
     cell.appendChild(label);
-    if (Number(stable) !== 1) {
+    const detail = [Number(stable) === 1 ? '' : `#${Number(stable) || 0}`, finishReason].filter(Boolean).join(' · ');
+    if (detail) {
         const code = document.createElement('span');
         code.className = 'status-code';
-        code.textContent = `#${Number(stable) || 0}`;
+        code.textContent = detail;
         cell.appendChild(code);
     }
     row.appendChild(cell);
@@ -274,7 +275,7 @@ function renderRows(items) {
         }
         appendTextCell(row, formatTime(log.time));
         appendUserCell(row, log);
-        appendStatusCell(row, log.stable);
+        appendStatusCell(row, log.stable, log.finish_reason);
         appendTextCell(row, log.model || '-', 'model-cell');
         const provider = Number(log.isauto) === 1 ? `auto(${log.provider || '-'})` : log.provider || '-';
         appendTextCell(row, Number(log.isswitch) === 1 ? `${provider}（已切换）` : provider);

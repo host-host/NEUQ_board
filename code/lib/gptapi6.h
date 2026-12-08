@@ -26,6 +26,7 @@ struct gpt6_ret{
     std::string response_id,header,body,bodydelta,info;
     int issse;//0 1no 2yes
     int stable;//0不知道 1正常 2~999用户请求有问题 >=1000上游炸了
+    unsigned char finish_reason;//0无，1 stop，2 length，3 tool_calls，4 content_filter，5 other
     bool send,hasmakecache,isauto;
     std::string ca;
 };

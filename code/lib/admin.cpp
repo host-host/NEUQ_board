@@ -113,6 +113,8 @@ static cppJSON admin_log_json(const admin_log_cursor& cursor){
     item.insert("time",(double)log.time);
     item.insert("time_first_ns",(double)log.start);
     item.insert("stable",(double)log.stable);
+    static const char* const finish_reasons[]={nullptr,"stop","length","tool_calls","content_filter","other"};
+    if(log.finish_reason&&log.finish_reason<sizeof(finish_reasons)/sizeof(*finish_reasons))item.insert("finish_reason",finish_reasons[log.finish_reason]);
     const char* info=log.info[0]?(const char*)ndb2_got(loginfo_db,log.info,0):0;
     item.insert("info",info?info:"");
     return item;

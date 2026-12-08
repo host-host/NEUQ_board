@@ -178,7 +178,7 @@ static void gpt5_log(user_* p,const string& model,const string& provider,gpt6_re
     item->costmakecache=b.costmakecache;
     item->costmakecache_1h=b.costmakecache_1h;
     item->isauto=isauto;
-    // item->other1,other2
+    item->finish_reason=b.finish_reason;
     item->isswitch=isswitch;
     // item->cachereturn_refund;在gpt5_cost之后由缓存补偿填充
     // item->useage=useage;在gpt5_cost中填充

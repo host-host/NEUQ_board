@@ -30,6 +30,15 @@ static void append(cppJSON& object,const char* key,const string& text) {
 static void gpt6_set_info(gpt6_ret* ans,const cppJSON& info) {
     if(info)ans->info=info.stringify_Unformatted();
 }
+static void gpt6_set_finish_reason(gpt6_ret* ans,const string& reason){
+    if(reason.empty()||reason=="FINISH_REASON_UNSPECIFIED")return;
+    if(reason=="stop"||reason=="end_turn"||reason=="stop_sequence"||reason=="pause_turn"||reason=="STOP")ans->finish_reason=1;
+    else if(reason=="length"||reason=="max_tokens"||reason=="max_output_tokens"||reason=="MAX_TOKENS")ans->finish_reason=2;
+    else if(reason=="tool_calls"||reason=="function_call"||reason=="tool_use")ans->finish_reason=3;
+    else if(reason=="content_filter"||reason=="refusal"||reason=="SAFETY"||reason=="RECITATION"||reason=="SPII"||reason=="BLOCKLIST"||
+            reason=="PROHIBITED_CONTENT"||reason=="IMAGE_SAFETY"||reason=="IMAGE_PROHIBITED_CONTENT")ans->finish_reason=4;
+    else ans->finish_reason=5;
+}
 static bool same(const cppJSON& a,const cppJSON& b) {
     if(!a.IsObject()||!b.IsObject())return 0;
     if(a.has("functionCall")||b.has("functionCall"))return 0;//每个 functionCall 都是独立调用，不能合并
@@ -89,7 +98,9 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
         if(type=="response.output_text.delta")gpt6_mark_first(ans);
         if(type=="response.output_text.done")gpt6_mark_first(ans);
         if(type=="response.output_item.done")ans->append.push_back(a["item"].clone());
+        if(type=="response.incomplete")gpt6_set_finish_reason(ans,a["response"]["incomplete_details"]["reason"].valuestring());
         if(type=="response.completed"){
+            ans->finish_reason=1;
             ans->response_id=a["response"]["id"];
             ans->websearch=a["response"]["tool_usage"]["web_search"]["num_requests"].valuedouble();
             f(ans,a["response"]["usage"]);
@@ -110,6 +121,8 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
         if(!a)return;
         if(!issse){
             ans->append=a["output"].clone();
+            if(a["status"]=="completed")ans->finish_reason=1;
+            if(a["status"]=="incomplete")gpt6_set_finish_reason(ans,a["incomplete_details"]["reason"].valuestring());
             ans->response_id=a["id"].valuestring();
             f(ans,a["usage"]);
             if(ans->isauto)resp=a.stringify_Unformatted();
@@ -167,7 +180,9 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
         f(ans,res["usage"]);
         if(ans->isauto)resp="data: "+res.stringify_Unformatted()+"\n";
         if(ans->response_id.empty())ans->response_id=res["id"].valuestring();
-        cppJSON delta=res["choices"][0]["delta"];
+        cppJSON choice=res["choices"][0];
+        gpt6_set_finish_reason(ans,choice["finish_reason"].valuestring());
+        cppJSON delta=choice["delta"];
         if(!delta.IsObject())return;
         if(!delta["content"].valuestring().empty()||!delta["reasoning_content"].valuestring().empty()||!delta["reasoning"].valuestring().empty())gpt6_mark_first(ans);
         if(!ans->append[0].IsObject())ans->append=cppJSON("[{\"role\":\"assistant\",\"content\":\"\"}]");
@@ -202,6 +217,7 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
             gpt6_set_info(ans,a["error"]);
             f(ans,a["usage"]);
             if(ans->isauto)resp=a.stringify_Unformatted();
+            gpt6_set_finish_reason(ans,a["choices"][0]["finish_reason"].valuestring());
             cppJSON message=a["choices"][0]["message"].clone();
             if(message)ans->append.push_back(std::move(message));
             ans->response_id=a["id"].valuestring();
@@ -256,6 +272,7 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
         if(ans->isauto)resp="data: "+res.stringify_Unformatted()+"\n";
         if(ans->response_id.empty())ans->response_id=res["message"]["id"].valuestring();
         string type=res["type"];
+        if(type=="message_delta")gpt6_set_finish_reason(ans,res["delta"]["stop_reason"].valuestring());
         if(!ans->append.size())ans->append=cppJSON(R"([{"role":"assistant","content":[]}])");
         append=ans->append[0]["content"];
         if(type=="content_block_start")append.push_back(res["content_block"].clone());
@@ -284,6 +301,7 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
             if(ans->isauto)resp=res.stringify_Unformatted();
             ans->response_id=res["id"].valuestring();
             if(!(res["type"]=="message"))return;
+            gpt6_set_finish_reason(ans,res["stop_reason"].valuestring());
             cppJSON history("{}");
             string role=res["role"].valuestring();
             history.insert("role",role.empty()?"assistant":role);
@@ -310,7 +328,9 @@ void gpt6_parse_gemini(gpt6_ret* ans,string& tmp,bool issse){//未验证
         gpt6_set_info(ans,res["error"]);
         f(ans,res["usageMetadata"]);
         if(!res["responseId"].valuestring().empty())ans->response_id=res["responseId"].valuestring();
-        cppJSON chunk=res["candidates"][0]["content"];
+        cppJSON candidate=res["candidates"][0];
+        gpt6_set_finish_reason(ans,candidate["finishReason"].valuestring());
+        cppJSON chunk=candidate["content"];
         if(!chunk["parts"].size())return;
         gpt6_mark_first(ans);
         if(!ans->append.size())ans->append=cppJSON(R"([{"role":"model","parts":[]}])");
@@ -329,7 +349,9 @@ void gpt6_parse_gemini(gpt6_ret* ans,string& tmp,bool issse){//未验证
             gpt6_set_info(ans,res["error"]);
             f(ans,res["usageMetadata"]);
             ans->response_id=res["responseId"].valuestring();
-            cppJSON chunk=res["candidates"][0]["content"];
+            cppJSON candidate=res["candidates"][0];
+            gpt6_set_finish_reason(ans,candidate["finishReason"].valuestring());
+            cppJSON chunk=candidate["content"];
             if(!chunk["parts"].size())return;
             cppJSON history=chunk.clone();
             if(history["role"].valuestring().empty())history.insert("role","model");
