@@ -6,23 +6,24 @@ struct json_doc;
 struct json_const;
 struct json_mut;
 #define WRITEFLAG (YYJSON_WRITE_ALLOW_INVALID_UNICODE|YYJSON_WRITE_INF_AND_NAN_AS_NULL)
+#define READFLAG (YYJSON_READ_ALLOW_INVALID_UNICODE|YYJSON_READ_ALLOW_BOM)
 
 struct json_doc {
     yyjson_doc *doc;
     yyjson_mut_doc *mdoc;
     yyjson_inline json_doc():doc(0),mdoc(yyjson_mut_doc_new(0)){}
-    yyjson_inline json_doc(const char *data,size_t len,yyjson_read_flag flag=YYJSON_READ_ALLOW_INVALID_UNICODE) {
+    yyjson_inline json_doc(const char *data,size_t len,yyjson_read_flag flag=READFLAG) {
         if(len==0&&data)len=strlen(data);
         doc=yyjson_read_opts((char *)(void *)(size_t)(const void *)data,len,flag,0,0);
         mdoc=yyjson_mut_doc_new(0);
     }
     yyjson_inline json_doc(const char *path) {
-        doc=yyjson_read_file(path,YYJSON_READ_ALLOW_INVALID_UNICODE,0,0);
+        doc=yyjson_read_file(path,READFLAG,0,0);
         mdoc=yyjson_mut_doc_new(0);
     }
     json_doc(const json_doc&)=delete;
     json_doc& operator=(const json_doc&)=delete;
-    yyjson_inline json_mut parse(const char *data,yyjson_read_flag flag=YYJSON_READ_ALLOW_INVALID_UNICODE);
+    yyjson_inline json_mut parse(const char *data,yyjson_read_flag flag=READFLAG);
     yyjson_inline json_mut make_object();
     yyjson_inline json_mut make_array();
     yyjson_inline json_mut make_null();

@@ -124,7 +124,7 @@ void gpt4_askstable(http_para* a) {
 void gpt4_asklog(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
-    json_doc doc(a->get+a->n,a->m,YYJSON_READ_ALLOW_INVALID_UNICODE);
+    json_doc doc(a->get+a->n,a->m);
     json_const req=doc;
     json_mut items=doc.make_array();
     int i=req["start"].valuedouble();

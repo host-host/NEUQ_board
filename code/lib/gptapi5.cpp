@@ -393,9 +393,33 @@ void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,
     log.insert("user",name);
     log.insert("provider",provider.c_str());
     log.insert("stable",ans->stable);
-    log.insert("req",message);
-    log.insert_nocpy("res_header",doc.make(ans->header.data(),ans->header.size()));
-    log.insert_nocpy("res_body",doc.make(ans->body.data(),ans->body.size()));
+    log.insert_nocpy("req",doc.parse(message));
+    log.insert_nocpy("res_header",doc.make_nocpy(ans->header.data(),ans->header.size()));
+    json_doc bo(ans->body.data(),ans->body.size());
+    if(bo)log.insert_nocpy("res_body",(json_mut)bo);
+    else{
+        json_mut lines=doc.make_array();
+        const string& body=ans->body;
+        size_t end;
+        for(size_t start=0;start<body.size();start=end+1){
+            end=body.find('\n',start);
+            if(end==string::npos)end=body.size();
+            size_t line_len=end-start;
+            const char* line=body.data()+start;
+            if(line_len&&line[line_len-1]=='\r')line_len--;
+            if(line_len==0)continue;
+            if(line_len>5&&memcmp(line,"data:",5)==0){
+                json_doc parsed(line+5,line_len-5);
+                if(parsed){
+                    lines.push_back(parsed);
+                    continue;
+                }
+            }
+            lines.push_back_nocpy(doc.make_nocpy(line,line_len));
+        }
+        log.insert_nocpy("res_body",lines);
+    }
+    // log.insert_nocpy("res_body",doc.make(ans->body.data(),ans->body.size()));
     FILE* fout=fopen((filename+".json").c_str(),"wx");
     for(int index=1;!fout&&errno==EEXIST;index++)fout=fopen((filename+"_"+to_string(index)+".json").c_str(),"wx");
     if(fout){
