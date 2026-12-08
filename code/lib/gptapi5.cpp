@@ -369,7 +369,7 @@ void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,
     log.insert("format",ans->format);
     string append_text=ans->append.stringify_Unformatted();
     json_mut append=doc.parse(append_text.c_str());
-    log.insert_move_unsafe("append",append);
+    log.insert_nocpy("append",append);
     log.insert("used_tokens",ans->used_tokens);
     log.insert("input",ans->input);
     log.insert("output",ans->output);
@@ -394,8 +394,8 @@ void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,
     log.insert("provider",provider.c_str());
     log.insert("stable",ans->stable);
     log.insert("req",message);
-    log.insert_move_unsafe("res_header",doc.make_str(ans->header.data(),ans->header.size()));
-    log.insert_move_unsafe("res_body",doc.make_str(ans->body.data(),ans->body.size()));
+    log.insert_nocpy("res_header",doc.make(ans->header.data(),ans->header.size()));
+    log.insert_nocpy("res_body",doc.make(ans->body.data(),ans->body.size()));
     FILE* fout=fopen((filename+".json").c_str(),"wx");
     for(int index=1;!fout&&errno==EEXIST;index++)fout=fopen((filename+"_"+to_string(index)+".json").c_str(),"wx");
     if(fout){
@@ -641,7 +641,7 @@ void gpt5_model_list(http_para* a) {
             json_mut item=conf_d.make_object();
             item.insert("public",provider["public"]);
             item.insert("price",provider["price"]);
-            provider.replace(item);
+            provider.replace_nocpy(item);
         }
         ans=conf.stringify();
     }else ans=conf_d.stringify();

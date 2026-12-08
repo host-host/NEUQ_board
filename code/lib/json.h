@@ -1,62 +1,60 @@
-#ifndef NEUQ_JSON_H
-#define NEUQ_JSON_H
+#ifndef JSON_H_V1
+#define JSON_H_V1
 
 #include "yyjson.h"
-#include <string>
-
 struct json_doc;
 struct json_const;
 struct json_mut;
+#define WRITEFLAG (YYJSON_WRITE_ALLOW_INVALID_UNICODE|YYJSON_WRITE_INF_AND_NAN_AS_NULL)
 
 struct json_doc {
     yyjson_doc *doc;
     yyjson_mut_doc *mdoc;
     yyjson_inline json_doc():doc(0),mdoc(yyjson_mut_doc_new(0)){}
-    yyjson_inline json_doc(const char *data,size_t len,yyjson_read_flag flag=0) {
+    yyjson_inline json_doc(const char *data,size_t len,yyjson_read_flag flag=YYJSON_READ_ALLOW_INVALID_UNICODE) {
         if(len==0&&data)len=strlen(data);
         doc=yyjson_read_opts((char *)(void *)(size_t)(const void *)data,len,flag,0,0);
         mdoc=yyjson_mut_doc_new(0);
     }
     yyjson_inline json_doc(const char *path) {
-        doc=yyjson_read_file(path,0,0,0);
+        doc=yyjson_read_file(path,YYJSON_READ_ALLOW_INVALID_UNICODE,0,0);
         mdoc=yyjson_mut_doc_new(0);
     }
     json_doc(const json_doc&)=delete;
     json_doc& operator=(const json_doc&)=delete;
-    yyjson_inline json_mut parse(const char *data);
+    yyjson_inline json_mut parse(const char *data,yyjson_read_flag flag=YYJSON_READ_ALLOW_INVALID_UNICODE);
     yyjson_inline json_mut make_object();
     yyjson_inline json_mut make_array();
     yyjson_inline json_mut make_null();
-    yyjson_inline json_mut make_str(const char *data);
-    yyjson_inline json_mut make_str(const char *data,size_t len);
-    yyjson_inline yyjson_mut_val* make(const char* v) {
-        return yyjson_mut_strcpy(mdoc,v);
-    }
-    yyjson_inline yyjson_mut_val *make(double v) {
-        return yyjson_mut_real(mdoc,v);
-    }
-    yyjson_inline yyjson_mut_val *make(int v) {
-        return yyjson_mut_sint(mdoc,v);
-    }
-    yyjson_inline yyjson_mut_val *make(long long v) {
-        return yyjson_mut_sint(mdoc,v);
-    }
-    yyjson_inline yyjson_mut_val *make(bool v) {
-        return yyjson_mut_bool(mdoc,v);
-    }
-    yyjson_mut_val *make(const json_mut& v);
-    yyjson_mut_val *make(const json_const& v);
+    yyjson_inline json_mut make(bool value);
+    yyjson_inline json_mut make(int value);
+    yyjson_inline json_mut make(long long value);
+    yyjson_inline json_mut make(double value);
+    yyjson_inline json_mut make(const char *data);
+    yyjson_inline json_mut make(const char *data,size_t len);
+    yyjson_inline json_mut make(const json_mut& value);
+    yyjson_inline json_mut make(const json_const& value);
+    yyjson_inline json_mut make(const json_doc& value);
+    yyjson_inline json_mut make_nocpy(bool value);
+    yyjson_inline json_mut make_nocpy(int value);
+    yyjson_inline json_mut make_nocpy(long long value);
+    yyjson_inline json_mut make_nocpy(double value);
+    yyjson_inline json_mut make_nocpy(const char *data);
+    yyjson_inline json_mut make_nocpy(const char *data,size_t len);
+    yyjson_inline json_mut make_nocpy(const json_mut& value);
+    json_mut make_nocpy(const json_const&) =delete;
+    json_mut make_nocpy(const json_doc&) =delete;
     yyjson_inline explicit operator bool() const {
         return doc!=0;
     }
     yyjson_inline bool operator!() const {
         return doc==0;
     }
-    yyjson_inline char *stringify() const {
-        return yyjson_write(doc,0,0);
+    yyjson_inline char *stringify(yyjson_write_flag flag=WRITEFLAG) const {
+        return yyjson_write(doc,flag,0);
     }
-    yyjson_inline char *stringify_formatted() const {
-        return yyjson_write(doc,YYJSON_WRITE_PRETTY,0);
+    yyjson_inline char *stringify_formatted(yyjson_write_flag flag=WRITEFLAG) const {
+        return yyjson_write(doc,flag|YYJSON_WRITE_PRETTY,0);
     }
     yyjson_inline void clear(){
         yyjson_mut_doc_free(mdoc);
@@ -121,7 +119,8 @@ struct json_const {
         return yyjson_is_int(val)?(long long)yyjson_get_sint(val):(long long)yyjson_get_num(val);
     }
     yyjson_inline const char * valuestring() const {
-        return yyjson_get_str(val);
+        const char *s=yyjson_get_str(val);
+        return s?s:"";
     }
     yyjson_inline bool operator==(const char *value) const {
         return yyjson_equals_str(val,value);
@@ -138,14 +137,14 @@ struct json_const {
     yyjson_inline bool operator!() const {
         return val==0;
     }
-    yyjson_inline char *stringify() const {
-        return yyjson_val_write(val,0,0);
+    yyjson_inline char *stringify(yyjson_write_flag flag=WRITEFLAG) const {
+        return yyjson_val_write(val,flag,0);
     }
-    yyjson_inline char *stringify_formatted() const {
-        return yyjson_val_write(val,YYJSON_WRITE_PRETTY,0);
+    yyjson_inline char *stringify_formatted(yyjson_write_flag flag=WRITEFLAG) const {
+        return yyjson_val_write(val,flag|YYJSON_WRITE_PRETTY,0);
     }
-    yyjson_inline bool write_file(FILE* fp,bool formatted=false) const {
-        return yyjson_val_write_fp(fp,val,formatted?YYJSON_WRITE_PRETTY:0,0,0);
+    yyjson_inline bool write_file(FILE* fp,bool formatted=false,yyjson_write_flag flag=WRITEFLAG) const {
+        return yyjson_val_write_fp(fp,val,flag|(formatted?YYJSON_WRITE_PRETTY:0),0,0);
     }
 };
 
@@ -163,44 +162,41 @@ struct json_mut {
     yyjson_inline json_mut& operator=(json_doc& src) {
         return *this=json_const{yyjson_doc_get_root(src.doc),&src};
     }
-    template<class T>
-    yyjson_inline json_mut& operator=(T value) {
-        if(!val)return *this;
-        yyjson_mut_val *copy=f->make(value);
-        if(copy){
-            val->tag=copy->tag;
-            val->uni=copy->uni;
-        }
-        return *this;
-    }
     yyjson_inline json_mut operator[](const char *key) const {
         return json_mut{yyjson_mut_obj_get(val,key),f};
     }
     yyjson_inline json_mut operator[](size_t id) const {
         return json_mut{yyjson_mut_arr_get(val,id),f};
     }
-    template<class T>
-    yyjson_inline bool insert(const char *key,const T& src) {
-        yyjson_mut_val *copy=f->make(src);
-        yyjson_mut_val *name=yyjson_mut_strcpy(f->mdoc,key);
-        return yyjson_mut_obj_add(val,name,copy);
+    template<class Key,class T>
+    yyjson_inline bool insert(const Key& key,const T& src) {
+        yyjson_mut_val *name=f->make(key).val;
+        yyjson_mut_val *value=f->make(src).val;
+        return yyjson_mut_obj_add(val,name,value);
+    }
+    template<class Key,class T>
+    yyjson_inline bool insert_nocpy(const Key& key,const T& src) {
+        yyjson_mut_val *name=f->make_nocpy(key).val;
+        yyjson_mut_val *value=f->make_nocpy(src).val;
+        return yyjson_mut_obj_add(val,name,value);
     }
     template<class T>
     yyjson_inline bool push_back(const T& src) {
-        yyjson_mut_val *copy=f->make(src);
-        return yyjson_mut_arr_append(val,copy);
+        return yyjson_mut_arr_append(val,f->make(src).val);
+    }
+    template<class T>
+    yyjson_inline bool push_back_nocpy(const T& src) {
+        yyjson_mut_val *value=f->make_nocpy(src).val;
+        return yyjson_mut_arr_append(val,value);
     }
     template<class T>
     yyjson_inline bool push_front(const T& src) {
-        yyjson_mut_val *copy=f->make(src);
-        return yyjson_mut_arr_prepend(val,copy);
+        return yyjson_mut_arr_prepend(val,f->make(src).val);
     }
-    yyjson_inline bool insert_move_unsafe(const char *key,const json_mut& src) {
-        yyjson_mut_val *name=yyjson_mut_strcpy(f->mdoc,key);
-        return yyjson_mut_obj_add(val,name,src.val);
-    }
-    yyjson_inline bool push_back_move_unsafe(const json_mut& src) {
-        return yyjson_mut_arr_append(val,src.val);
+    template<class T>
+    yyjson_inline bool push_front_nocpy(const T& src) {
+        yyjson_mut_val *value=f->make_nocpy(src).val;
+        return yyjson_mut_arr_prepend(val,value);
     }
     yyjson_inline json_mut pop_back() {
         return {yyjson_mut_arr_remove_last(val),f};
@@ -212,7 +208,10 @@ struct json_mut {
         return {yyjson_mut_arr_remove(val,id),f};
     }
     yyjson_inline json_mut clone() const {
-        return json_mut{yyjson_mut_val_mut_copy(f->mdoc,val),f};
+        return clone(*f);
+    }
+    yyjson_inline json_mut clone(json_doc& dst) const {
+        return dst.make(*this);
     }
     yyjson_inline bool has(const char *key) const {
         if(yyjson_mut_is_obj(val))return yyjson_mut_obj_get(val,key)!=0;
@@ -250,7 +249,8 @@ struct json_mut {
         return yyjson_mut_is_int(val)?(long long)yyjson_mut_get_sint(val):(long long)yyjson_mut_get_num(val);
     }
     yyjson_inline const char * valuestring() const {
-        return yyjson_mut_get_str(val);
+        const char *s=yyjson_mut_get_str(val);
+        return s?s:"";
     }
     yyjson_inline bool operator==(const char *value) const {
         return yyjson_mut_equals_str(val,value);
@@ -267,33 +267,31 @@ struct json_mut {
     yyjson_inline bool operator!() const {
         return val==0;
     }
-    yyjson_inline json_mut replace(const json_mut& src) {
+    template<class T>
+    yyjson_inline json_mut replace(const T& src) {
         if(!val)return {0,f};
-        yyjson_mut_val *copy=yyjson_mut_val_mut_copy(f->mdoc,src.val);
-        if(!copy)return {0,f};
-        std::swap(val->tag,copy->tag);
-        std::swap(val->uni,copy->uni);
-        return {copy,f};
+        return replace_nocpy(f->make(src));
     }
-    yyjson_inline json_mut replace_move_unsafe(const json_mut& src) {
-        if(!val||!src.val)return {0,f};
-        std::swap(val->tag,src.val->tag);
-        std::swap(val->uni,src.val->uni);
-        return src;
+    template<class T>
+    yyjson_inline json_mut replace_nocpy(const T& src) {
+        if(!val)return {0,f};
+        yyjson_mut_val *replacement=f->make_nocpy(src).val;
+        if(!replacement||replacement==val)return {0,f};
+        std::swap(val->tag,replacement->tag);
+        std::swap(val->uni,replacement->uni);
+        return {replacement,f};
     }
     yyjson_inline void erase(const char *key) {
         yyjson_mut_obj_remove_key(val,key);
     }
-    yyjson_inline char *stringify() const {
-        return yyjson_mut_val_write(val,0,0);
+    yyjson_inline char *stringify(yyjson_write_flag flag=WRITEFLAG,size_t *len=0) const {
+        return yyjson_mut_val_write(val,flag,len);
     }
-    yyjson_inline char *stringify_formatted() const {
-        return yyjson_mut_val_write(val,YYJSON_WRITE_PRETTY,0);
+    yyjson_inline char *stringify_formatted(yyjson_write_flag flag=WRITEFLAG) const {
+        return yyjson_mut_val_write(val,flag|YYJSON_WRITE_PRETTY,0);
     }
-    yyjson_inline bool write_file(FILE* fp,bool formatted=false) const {
-        yyjson_write_flag flags=formatted?YYJSON_WRITE_PRETTY:0;
-        yyjson_write_err error;
-        return yyjson_mut_val_write_fp(fp,val,flags,0,&error)||(error.code==YYJSON_WRITE_ERROR_INVALID_STRING&&yyjson_mut_val_write_fp(fp,val,flags|YYJSON_WRITE_ALLOW_INVALID_UNICODE,0,0));
+    yyjson_inline bool write_file(FILE* fp,bool formatted=false,yyjson_write_flag flag=WRITEFLAG) const {
+        return yyjson_mut_val_write_fp(fp,val,flag|(formatted?YYJSON_WRITE_PRETTY:0),0,0);
     }
 };
 
@@ -421,33 +419,69 @@ struct json_arr_iter<json_const> {
 };
 explicit json_arr_iter(const json_const&) -> json_arr_iter<json_const>;
 
-yyjson_inline json_mut json_doc::parse(const char *data) {
+yyjson_inline json_mut json_doc::parse(const char *data,yyjson_read_flag flag) {
     if(!data)return json_mut{0,this};
-    yyjson_doc *parsed=yyjson_read(data,strlen(data),0);
+    yyjson_doc *parsed=yyjson_read(data,strlen(data),flag);
     yyjson_mut_val *root=yyjson_val_mut_copy(mdoc,yyjson_doc_get_root(parsed));
     yyjson_doc_free(parsed);
     return json_mut{root,this};
 }
 yyjson_inline json_mut json_doc::make_object() {
-    return json_mut{yyjson_mut_obj(mdoc),this};
+    return {yyjson_mut_obj(mdoc),this};
 }
 yyjson_inline json_mut json_doc::make_array() {
-    return json_mut{yyjson_mut_arr(mdoc),this};
+    return {yyjson_mut_arr(mdoc),this};
 }
 yyjson_inline json_mut json_doc::make_null() {
-    return json_mut{yyjson_mut_null(mdoc),this};
+    return {yyjson_mut_null(mdoc),this};
 }
-yyjson_inline json_mut json_doc::make_str(const char *data) {
-    return json_mut{yyjson_mut_strcpy(mdoc,data),this};
+yyjson_inline json_mut json_doc::make(bool value) {
+    return {yyjson_mut_bool(mdoc,value),this};
 }
-yyjson_inline json_mut json_doc::make_str(const char *data,size_t len) {
-    return json_mut{yyjson_mut_strncpy(mdoc,data,len),this};
+yyjson_inline json_mut json_doc::make(int value) {
+    return {yyjson_mut_sint(mdoc,value),this};
 }
-yyjson_inline yyjson_mut_val* json_doc::make(const json_mut& v) {
-    return yyjson_mut_val_mut_copy(mdoc,v.val);
+yyjson_inline json_mut json_doc::make(long long value) {
+    return {yyjson_mut_sint(mdoc,value),this};
 }
-yyjson_inline yyjson_mut_val *json_doc::make(const json_const& v) {
-    return yyjson_val_mut_copy(mdoc,v.val);
+yyjson_inline json_mut json_doc::make(double value) {
+    return {yyjson_mut_real(mdoc,value),this};
+}
+yyjson_inline json_mut json_doc::make(const char *data) {
+    return {yyjson_mut_strcpy(mdoc,data),this};
+}
+yyjson_inline json_mut json_doc::make(const char *data,size_t len) {
+    return {yyjson_mut_strncpy(mdoc,data,len),this};
+}
+yyjson_inline json_mut json_doc::make(const json_mut& value) {
+    return {yyjson_mut_val_mut_copy(mdoc,value.val),this};
+}
+yyjson_inline json_mut json_doc::make(const json_const& value) {
+    return {yyjson_val_mut_copy(mdoc,value.val),this};
+}
+yyjson_inline json_mut json_doc::make(const json_doc& value) {
+    return {yyjson_val_mut_copy(mdoc,yyjson_doc_get_root(value.doc)),this};
+}
+yyjson_inline json_mut json_doc::make_nocpy(bool value) {
+    return make(value);
+}
+yyjson_inline json_mut json_doc::make_nocpy(int value) {
+    return make(value);
+}
+yyjson_inline json_mut json_doc::make_nocpy(long long value) {
+    return make(value);
+}
+yyjson_inline json_mut json_doc::make_nocpy(double value) {
+    return make(value);
+}
+yyjson_inline json_mut json_doc::make_nocpy(const char *data) {
+    return {yyjson_mut_str(mdoc,data),this};
+}
+yyjson_inline json_mut json_doc::make_nocpy(const char *data,size_t len) {
+    return {yyjson_mut_strn(mdoc,data,len),this};
+}
+yyjson_inline json_mut json_doc::make_nocpy(const json_mut& value) {
+    return {value.val,this};
 }
 
 #endif

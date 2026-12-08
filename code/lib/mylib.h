@@ -3,7 +3,6 @@
 
 #include <stddef.h>
 #include <stdio.h>
-#include "cJSON.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -1,9 +1,11 @@
 #include"gptapi4.h"
 #include"gptapi6.h"
 #include"cppJSON.h"
+#include"json.h"
 #include"ndb2.h"
 #include"user.h"
 #include"mylib.h"
+#include<cstdlib>
 #include<cstring>
 #include<ctime>
 #include<string>
@@ -122,47 +124,54 @@ void gpt4_askstable(http_para* a) {
 void gpt4_asklog(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
-    cppJSON req(a->get+a->n),ans(R"({"end":0,"item":[]})"),ite=ans["item"];
+    json_doc doc(a->get+a->n,a->m,YYJSON_READ_ALLOW_INVALID_UNICODE);
+    json_const req=doc;
+    json_mut items=doc.make_array();
     int i=req["start"].valuedouble();
     int limit=req["limit"].valuedouble();
     if(limit>500)limit=500;
+    if(limit<1)limit=1;
     reslogs* logs=(reslogs*)ndb2_got(log_db,p->userid,0);
     int n=logs?logs->n:0;
     if(i<0||i>=n)i=n-1;
     for(int start=i;i>=0&&i>start-limit;i--){
-        cppJSON item("{}");
+        json_mut item=doc.make_object();
         item.insert("model",logs->a[i].model);
         if(!logs->a[i].isauto)item.insert("provider",logs->a[i].provider);
-        item.insert("isimage",(double)logs->a[i].isimage);
-        item.insert("used_tokens",(double)logs->a[i].used_tokens);
-        item.insert("input",(double)logs->a[i].input);
-        item.insert("output",(double)logs->a[i].output);
-        item.insert("cache",(double)logs->a[i].cache);
-        item.insert("makecache",(double)logs->a[i].makecache);
-        item.insert("makecache_1h",(double)logs->a[i].makecache_1h);
-        item.insert("cachereturn_refund",(double)logs->a[i].cachereturn_refund);
-        item.insert("websearch",(double)logs->a[i].websearch);
+        item.insert("isimage",logs->a[i].isimage);
+        item.insert("used_tokens",logs->a[i].used_tokens);
+        item.insert("input",logs->a[i].input);
+        item.insert("output",logs->a[i].output);
+        item.insert("cache",logs->a[i].cache);
+        item.insert("makecache",logs->a[i].makecache);
+        item.insert("makecache_1h",logs->a[i].makecache_1h);
+        item.insert("cachereturn_refund",logs->a[i].cachereturn_refund);
+        item.insert("websearch",logs->a[i].websearch);
         long long first=logs->a[i].start>0?logs->a[i].first-logs->a[i].start:-1;
         if(first>=0)item.insert("first",first/1000000000.0);
-        else item.insert("first",(const char*)0);
+        else item.insert("first",doc.make_null());
         item.insert("total",(logs->a[i].end-logs->a[i].start)/1000000000.0);
         item.insert("multiply",logs->a[i].multiply);
-        item.insert("inputm",(double)logs->a[i].inputm);
-        item.insert("outputm",(double)logs->a[i].outputm);
-        item.insert("cachem",(double)logs->a[i].cachem);
-        item.insert("makecachem",(double)logs->a[i].makecachem);
-        item.insert("makecache_1hm",(double)logs->a[i].makecache_1hm);
-        item.insert("websearchm",(double)logs->a[i].websearchm);
+        item.insert("inputm",logs->a[i].inputm);
+        item.insert("outputm",logs->a[i].outputm);
+        item.insert("cachem",logs->a[i].cachem);
+        item.insert("makecachem",logs->a[i].makecachem);
+        item.insert("makecache_1hm",logs->a[i].makecache_1hm);
+        item.insert("websearchm",logs->a[i].websearchm);
         item.insert("isswitch",logs->a[i].isswitch==1);
-        item.insert("useage",(double)logs->a[i].useage);
-        item.insert("time",(double)logs->a[i].time);
-        item.insert("isauto",(double)logs->a[i].isauto);
+        item.insert("useage",logs->a[i].useage);
+        item.insert("time",logs->a[i].time);
+        item.insert("isauto",logs->a[i].isauto);
         const char* info=logs->a[i].info[0]?(const char*)ndb2_got(loginfo_db,logs->a[i].info,0):0;
         item.insert("info",info?info:"");
-        ite.push_back(std::move(item));
+        items.push_back_nocpy(item);
     }
-    ans["end"]=(double)i;
-    http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    json_mut ans=doc.make_object();
+    ans.insert("end",i);
+    ans.insert_nocpy("item",items);
+    char* body=ans.stringify();
+    http_send(a,Hok Hjson Hc0,body?body:"null",0);
+    free(body);
 }
 void gpt4_addlog(const char* userid,const reslog* rl,const char* info) {
     char id[12]={0};
