@@ -495,8 +495,7 @@ int gpt5_cache_want(user_* p,const char* format,const string& model,const cppJSO
 void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     long long startns_p=gpt6_now_ns();
     if(a->m>128*1024*1024)return ERROR(H400,"请求体太长了");
-    string apikey;
-    user_* p=gpt5_api_user(a,&apikey);
+    user_* p=gpt5_api_user(a);
     if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);//return ERROR(H400,"Invalid API key."); 藏好了
     cppJSON req(a->get+a->n),config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
     string model=gpt6_request_model(a,req,format);
@@ -550,7 +549,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         gpt5_cost(&b,proret.providers[k].price,&rl);//售价
         if(b.send==0)rl.useage=0;//渠道炸了，不收费
         ADD(&p->token_used,rl.useage);//加入用量
-        gpt4_adduseage(apikey.c_str(),model.c_str(),strcmp(format,"image")==0?0:b.used_tokens,rl.useage);
+        gpt4_adduseage(p->userid,model.c_str(),strcmp(format,"image")==0?0:b.used_tokens,rl.useage);
         if(b.stable<2||b.stable>=1000)gpt4_addstable((model+"_"+provider).c_str(),b.stable==1,&b,ori,cost,rl.useage);//稳定性统计
         gpt5_log(p,model,provider,b,isauto,!b.send,&rl,cost);//写入个人日志
         // if(b.send&&b.stable==1)autotest_userok(model.c_str(),provider.c_str());//自动测试顺延

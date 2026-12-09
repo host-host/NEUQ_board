@@ -16,8 +16,8 @@ typedef struct{
     gpt4_use all,today;
     long long time;//最后一次更新的时间戳
 }gpt4_uses;
-extern ndb2 useagedb;//apikey[3:20]+modelname -> gpt4_uses
-void gpt4_adduseage(const char* apikey,const char* model,long long tokens,long long useage);
+extern ndb2 useagedb;//userid(8B)+modelname -> gpt4_uses
+void gpt4_adduseage(const char* userid,const char* model,long long tokens,long long useage);
 void gpt4_askuseage(http_para* a);
 #define ST_D (3*24*4)
 struct stablelog{
