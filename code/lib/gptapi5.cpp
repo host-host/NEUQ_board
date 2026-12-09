@@ -528,7 +528,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         if(b.stable==0||config["file"]==true)makelog(&b,model.c_str(),a->get+a->n,p->name,provider,isauto);//写入日志文件
         if(!b.send){
             if(!startns)startns=b.start_ns;
-            if(b.end_ns-startns>2*60*1000000000ll){//2分钟后就不再重试渠道了
+            if(b.end_ns-startns>(135)*1000000000ll){//2分钟后就不再重试渠道了
                 b.send=1;
                 gpt6_flush(&b);
             }
