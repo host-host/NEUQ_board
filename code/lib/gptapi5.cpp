@@ -28,6 +28,7 @@
 using namespace std;
 static_assert(sizeof(reslog)==376,"reslog size error");
 #define CONFIG "/web/res/pri/gpt4.json"
+#define PROVIDER_CONFIG "/web/res/pri/gpt2.json"
 #define GPT5_TOKEN_C 1
 #define ll long long
 ndb2 content_db;//con_id -> content
@@ -123,8 +124,10 @@ pro_ret gotprovider(user_*p,cppJSON& config,string& model,const char*saved=0){
 void gpt5_apikey(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
-    cppJSON request(a->get+a->n),config=cppJSON::from_file(CONFIG);
+    cppJSON request(a->get+a->n),config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
     if(!config)return my_http_error(a,"can not read gpt4.json.");
+    if(!providers.IsObject())return my_http_error(a,"can not read gpt2.json.");
+    config.insert("provider",std::move(providers));
     bool rotate=request["rotate"]==true;
     string model=request["model"],provider=request["provider"];
     if(!model.empty()&&!provider.empty()) {
@@ -495,9 +498,11 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     string apikey;
     user_* p=gpt5_api_user(a,&apikey);
     if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);//return ERROR(H400,"Invalid API key."); 藏好了
-    cppJSON req(a->get+a->n),config=cppJSON::from_file(CONFIG);
+    cppJSON req(a->get+a->n),config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
     string model=gpt6_request_model(a,req,format);
     if(!config["model"].has(model))return ERROR(H400,"Model not found or provider error.");
+    if(!providers.IsObject())return ERROR(H500,"can not read gpt2.json.");
+    config.insert("provider",std::move(providers));
     cppJSON tmpcheck=config["model"][model]["format"];
     if(tmpcheck&&!tmpcheck.has(format)){
         string b=(string)"{\"error\":{\"message\":\"模型 "+model +" 不支持 "+format+ " 格式\"}}";
@@ -655,8 +660,10 @@ void gpt5_image_generations(http_para* a) {
 void gpt5_models(http_para* a) {
     user_* p=gpt5_api_user(a);
     if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    cppJSON config=cppJSON::from_file(CONFIG);
+    cppJSON config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
     if(!config)return http_send(a,H500 Hjson Hc0,"{\"error\":{\"message\":\"can not read gpt4.json.\"}}",0);
+    if(!providers.IsObject())return ERROR(H500,"can not read gpt2.json.");
+    config.insert("provider",std::move(providers));
     cppJSON data("[]");
     for(cppJSON model:config["model"]) {
         bool available=false;
@@ -684,10 +691,13 @@ void gpt5_models(http_para* a) {
 void gpt5_model_list(http_para* a) {
     user_* p=getuser(a->get);
     int bj=p&&(p->admin&2);
-    json_doc conf_d(CONFIG);
-    char *ans=0;
+    json_doc conf_d(CONFIG),providers(PROVIDER_CONFIG);
+    json_mut conf=conf_d;
+    if(!conf_d)return ERROR(H500,"can not read gpt4.json.");
+    if(!providers)return ERROR(H500,"can not read gpt2.json.");
+    conf.erase("provider");
+    conf.insert_nocpy("provider",providers.clone(conf_d));
     if(!bj){
-        json_mut conf=conf_d;
         conf.erase("title");
         for (json_obj_iter entry(conf["provider"]); entry.next(); ){
             json_mut provider=entry.value();
@@ -696,8 +706,8 @@ void gpt5_model_list(http_para* a) {
             item.insert("price",provider["price"]);
             provider.replace_nocpy(item);
         }
-        ans=conf.stringify();
-    }else ans=conf_d.stringify();
+    }
+    char *ans=conf.stringify();
     http_send(a,Hok Hjson Hc0,ans?ans:R"({"error":{"message":"gpt4.json error"}})",0);
     free(ans);
 }

@@ -78,8 +78,9 @@ static void test(const string& model,const string& provider,const cppJSON& q,con
 }
 static void* loop(void*){
     for(;;sleep(30)){
-        cppJSON config=cppJSON::from_file(CONFIG),qs=cppJSON::from_file(QUESTION);
-        if(!config||!qs)continue;
+        cppJSON config=cppJSON::from_file(CONFIG),qs=cppJSON::from_file(QUESTION),providers=cppJSON::from_file("/web/res/pri/gpt2.json");
+        if(!config||!qs||!providers.IsObject())continue;
+        config.insert("provider",std::move(providers));
         for(cppJSON m:config["model"]){
             if(!m["auto"])continue;
             string model=m.namestring();
