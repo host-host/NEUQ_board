@@ -9,6 +9,7 @@
 #include "user.h"
 #include "http.h"
 #include <sys/stat.h>
+#include <unistd.h>
 #include <time.h>
 #include <algorithm>
 #include <cerrno>
@@ -288,13 +289,41 @@ const char* stringshatmp(char *tmp,const string&a){
     mylib_sha256(a.c_str(),a.length(),tmp);
     return tmp;
 }
-void maketitle(char*name,string b,const cppJSON& config){
+size_t title_write(char* data,size_t size,size_t count,void* userdata){
+    auto& response=*static_cast<string*>(userdata);
+    response.append(data,size*count);
+    return size*count;
+}
+string curl_request(const string& body,string& url,string& key){
+    if(url.back()=='/')url.pop_back();
+    url+="/v1/chat/completions";
+    CURL* curl=curl_easy_init();
+    if(!curl)return {};
+    curl_slist* headers=curl_slist_append(nullptr,"Content-Type: application/json");
+    string response;
+    if(headers&&curl_slist_append(headers,("Authorization: Bearer "+key).c_str())){
+        curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
+        curl_easy_setopt(curl,CURLOPT_HTTPHEADER,headers);
+        curl_easy_setopt(curl,CURLOPT_POSTFIELDS,body.c_str());
+        curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
+        curl_easy_setopt(curl,CURLOPT_TIMEOUT,360L);
+        curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,title_write);
+        curl_easy_setopt(curl,CURLOPT_WRITEDATA,&response);
+        if(curl_easy_perform(curl));
+    }
+    curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    return response;
+}
+void maketitle(char*name,const string& b,const cppJSON& config){
     if(!name[0]){
+        string model=config["model"],url=config["url"],key=config["Authorization"];
+        if(model.empty()||url.empty()||key.empty())return;
         cppJSON req(R"({"model":0,"messages":[{"role":"user","content":0}]})");
-        req["model"]=config["model"].valuestring();
+        req["model"]=model;
         req["messages"][0]["content"]="将以下回复的内容取一个简短的标题：\n"+b;
-        gpt6_ret a=gpt6_work3(0,req.stringify_Unformatted().c_str(),config["model"].valuestring().c_str(),config,"completions");
-        string title=a.append[0]["content"];
+        cppJSON response(curl_request(req.stringify_Unformatted(),url,key).c_str());
+        string title=response["choices"][0]["message"]["content"];
         if(title.size()>4&&title.substr(0,2)=="**"&&title.substr(title.size()-2)=="**")title=title.substr(2,title.size()-4);
         if(title.size()>60)title=title.substr(0,utf8_substr(title.c_str(),56))+"...";
         if(!title.empty())strcpy(name,title.c_str());
