@@ -137,11 +137,12 @@ void gpt5_apikey(http_para* a) {
         char* saved=(char*)ndb2_got(provider_db,key.c_str(),provider.size()+1);
         if(saved)memcpy(saved,provider.c_str(),provider.size()+1);
     }
-    char apikey[31];
-    if(!get_apikey(p,rotate,apikey))return ERROR(H500,"Cannot get API key.");
+    char apikey[31],apikey2[31];
+    if(!get_apikey(p,APIKEY_NORMAL,rotate,apikey)||!get_apikey(p,APIKEY_OFFICIAL,request["rotate2"]==true,apikey2))return ERROR(H500,"Cannot get API key.");
     if(!p->token_limit&&p->admin)p->token_limit=10000000ULL;
     cppJSON ans("{}");
     ans.insert("api_key",(string)apikey);
+    ans.insert("api_key2",(string)apikey2);
     ans.insert("token_limit",(double)p->token_limit);
     ans.insert("token_used",(double)p->token_used);
     ans.insert("admin",p->admin!=0);
@@ -461,17 +462,16 @@ void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,
     }
 }
 #define key_find(str) do{char*t=strcasestr(a->get,str);if(t&&t<a->get+a->n)tmp=t+strlen(str);}while(0)
-user_* gpt5_api_user(http_para* a) {
+string gpt5_request_key(http_para* a) {
     char *tmp=0;
     key_find("\nAuthorization: Bearer sk-");
     if(!tmp)key_find("\nAuthorization: sk-");
     if(!tmp)key_find("\nx-api-key: sk-");
-    if(!tmp||a->get+a->n-tmp<29)return 0;
+    if(!tmp||a->get+a->n-tmp<29)return {};
     const char* end=tmp+27;
     while(*end==' '||*end=='\t')end++;
-    if(*end!='\r'||end[1]!='\n')return 0;
-    string key="sk-"+string(tmp,27);
-    return getuser_by_apikey(key.c_str());
+    if(*end!='\r'||end[1]!='\n')return {};
+    return "sk-"+string(tmp,27);
 }
 struct cache_entry{
     long long time,cache;
@@ -498,8 +498,11 @@ int gpt5_cache_want(user_* p,const char* format,const string& model,const cppJSO
 void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     long long startns_p=gpt6_now_ns();
     if(a->m>128*1024*1024)return ERROR(H400,"请求体太长了");
-    user_* p=gpt5_api_user(a);
-    if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);//return ERROR(H400,"Invalid API key."); 藏好了
+    string key=gpt5_request_key(a);
+    user_* p=getuser_by_apikey(key.c_str());
+    if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
+    bool official=!memcmp(p->apikey2,key.c_str()+3,28);
+    if(!official&&memcmp(p->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
     cppJSON req(a->get+a->n),config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
     string model=gpt6_request_model(a,req,format);
     if(!config["model"].has(model))return ERROR(H400,"Model not found or provider error.");
@@ -512,9 +515,10 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     }
     pro_ret proret;
     bool keeptitle=req["keeptitle"]==true;
-    string provider=req["nit_web_provider"].valuestring();
+    string provider=official?config["model"][model]["of"]:req["nit_web_provider"].valuestring();
     if(!provider.empty())proret=gotprovider(p,config,model,provider.c_str());
     else proret=gotprovider(p,config,model);
+    if(official&&(proret.providers.empty()||provider.empty()||provider=="auto"))return ERROR(H400,"该模型无官渠可用");
     if(proret.providers.empty())return proret.modelava?ERROR(H400,"你选择的渠道已失效，请选择其他渠道"):ERROR(H400,"Model not found.");
     if(p->token_used>=p->token_limit)return ERROR(H400,"余额不足，访问 https://www.neuqboard.cn/token 获取更多信息");
     gpt6_ret b;
@@ -660,18 +664,23 @@ void gpt5_image_generations(http_para* a) {
     gpt5_coreapi(a,"image",nullptr);
 }
 void gpt5_models(http_para* a) {
-    user_* p=gpt5_api_user(a);
+    string key=gpt5_request_key(a);
+    user_* p=getuser_by_apikey(key.c_str());
     if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
+    bool official=!memcmp(p->apikey2,key.c_str()+3,28);
+    if(!official&&memcmp(p->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
     cppJSON config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
     if(!config)return http_send(a,H500 Hjson Hc0,"{\"error\":{\"message\":\"can not read gpt4.json.\"}}",0);
     if(!providers.IsObject())return ERROR(H500,"can not read gpt2.json.");
     config.insert("provider",std::move(providers));
-    cppJSON data("[]");
+    cppJSON data("[]"); 
     for(cppJSON model:config["model"]) {
         bool available=false;
+        string of=model["of"];
         for(cppJSON provider:model["provider"]) {
             string name=provider;
             cppJSON conf=config["provider"][name.c_str()];
+            if(official&&(name!=of||of.empty()||of=="auto"||!conf.IsObject()))continue;
             if(conf&&(p->admin||conf["public"]==true)) {
                 available=true;
                 break;

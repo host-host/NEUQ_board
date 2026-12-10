@@ -64,24 +64,26 @@ user_* getuser_by_apikey(const char* key){
 	ll id=__atomic_load_n(owner,__ATOMIC_ACQUIRE);
 	return id?getuser_by_id((const char*)&id):0;
 }
-int get_apikey(user_* account,int rotate,char key[31]){
+int get_apikey(user_* account,apikey_type type,int rotate,char key[31]){
 	static int apikey_lock;
 	if(!apikey_db)return 0;
+	char* stored=type==APIKEY_OFFICIAL?account->apikey2:account->apikey1;
 	memcpy(key,"sk-",3);
 	LOCK(&apikey_lock);
-	if(rotate||!account->apikey1[0]){
+	bool exists=strnlen(stored,28)==27;
+	if(rotate||!exists){
 		key[30]=0;
 		do{
 			mylib_random_string(key+3,27);
 		}while(ndb2_got(apikey_db,key+3,0));
 		ll* owner=(ll*)ndb2_got(apikey_db,key+3,8);
 		if(!owner){UNLOCK(apikey_lock);return 0;}
-		if(account->apikey1[0])ndb2_del(apikey_db,account->apikey1);
-		memcpy(account->apikey1,key+3,28);
+		if(exists)ndb2_del(apikey_db,stored);
+		memcpy(stored,key+3,28);
 		ll id;
 		memcpy(&id,account->userid,8);
 		__atomic_store_n(owner,id,__ATOMIC_RELEASE);
-	}else memcpy(key+3,account->apikey1,28);
+	}else memcpy(key+3,stored,28);
 	UNLOCK(apikey_lock);
 	return 1;
 }
@@ -150,7 +152,8 @@ void reg(http_para* ssl){
 	memcpy(p1->userid,kb,8);
 	p1->userid[8]=0;
 	char key[31];
-	get_apikey(p1,0,key);
+	get_apikey(p1,APIKEY_NORMAL,0,key);
+	get_apikey(p1,APIKEY_OFFICIAL,0,key);
 	http_send(ssl,Hok Hhtml Hc0,"OK",0);
 }
 void logout(http_para *ssl){

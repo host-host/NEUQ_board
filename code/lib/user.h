@@ -13,12 +13,14 @@ typedef struct {
 	char userid[10];
 	long long token_limit,token_used;
 	char apikey1[28];
+	char apikey2[28];
 }user_;
+typedef enum {APIKEY_NORMAL,APIKEY_OFFICIAL} apikey_type;
 void user_init();
 user_* getuser(const char* get);
 user_* getuser_by_id(const char* id);
 user_* getuser_by_apikey(const char* key);
-int get_apikey(user_* account,int rotate,char key[31]);
+int get_apikey(user_* account,apikey_type type,int rotate,char key[31]);
 void login(http_para* ssl);
 void reg(http_para* ssl);
 void logout(http_para *ssl);

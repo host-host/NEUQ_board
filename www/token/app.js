@@ -5,7 +5,7 @@
     const pages = {
         overview: ['概览', 'OVERVIEW', '用量、余额与最新动态，一目了然。'],
         wallet: ['钱包', 'WALLET', '查看余额、兑换卡密，随时为账户补充额度。'],
-        credentials: ['API Key', 'API KEY', '管理你的密钥，连接应用。'],
+        credentials: ['API Key', 'API KEY', '本站提供两个apikey'],
         models: ['模型广场', 'MODELS', '浏览模型价格与服务表现，选择合适的 Provider。'],
         history: ['历史记录', 'REQUEST HISTORY', '回顾每一次 API 调用，了解用量与响应表现。']
     };
@@ -18,6 +18,7 @@
     const numberFormat = new Intl.NumberFormat('zh-CN');
     const overviewUsage = {request: 0, status: 'idle', key: '', rows: [], error: '', period: 'all', day: 0};
     const wallet = {submitting: false};
+    const keySuffixes = ['', '2'];
     const CARD_CODE_PATTERN = /^[A-Za-z0-9]{40}$/;
     const usageColors = ['#f97316', '#5b8def', '#36a58b', '#a78bda', '#e7b34f', '#dc8194', '#56b5ce', '#8c94a4'];
     const usageCompactNumber = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 2});
@@ -276,14 +277,34 @@
             if (state.page === 'overview' && state.accountStatus === 'ready') await loadOverviewUsage();
         });
     }
+    function setKeyVisible(suffix, visible) {
+        const input = $('apiKeyValue' + suffix);
+        const toggle = $('toggleApiKey' + suffix);
+        input.type = visible ? 'text' : 'password';
+        toggle.title = (visible ? '隐藏 ' : '显示 ') + input.labels[0].textContent;
+        toggle.setAttribute('aria-label', toggle.title);
+        toggle.setAttribute('aria-pressed', String(visible));
+    }
+    function updateKeyButtons() {
+        for (const suffix of keySuffixes) {
+            const disabled = state.saving || !$('apiKeyValue' + suffix).value;
+            for (const id of ['toggleApiKey', 'copyApiKey', 'rotateApiKey']) $(id + suffix).disabled = disabled;
+        }
+    }
     function renderAccount() {
         const ready = state.accountStatus === 'ready';
-        ['toggleApiKey', 'copyApiKey', 'rotateApiKey'].forEach(id => { $(id).disabled = !ready || state.saving; });
-        $('apiKeyValue').value = ready ? state.account.api_key : '';
-        $('apiKeyValue').type = 'password';
-        $('toggleApiKey').setAttribute('aria-pressed', 'false');
-        $('toggleApiKey').setAttribute('aria-label', '显示 API Key');
-        $('toggleApiKey').title = '显示 API Key';
+        for (const suffix of keySuffixes) {
+            const input = $('apiKeyValue' + suffix);
+            const value = ready && state.account['api_key' + suffix];
+            setKeyVisible(suffix, false);
+            input.value = typeof value === 'string' && value.startsWith('sk-') ? value : '';
+            input.placeholder = ready ? '密钥暂不可用' : '登录后查看 ' + input.labels[0].textContent;
+        }
+        const details = $('officialKeyDetails');
+        details.hidden = !$('apiKeyValue2').value;
+        $('officialChannelRow').hidden = details.hidden;
+        if (details.hidden) details.open = false;
+        updateKeyButtons();
         for (const id of ['overviewState', 'credentialsState']) {
             $(id).hidden = ready;
             if (state.accountStatus === 'loading') showMessage(id, '正在加载账户信息…', {loading: true});
@@ -544,6 +565,7 @@
     async function loadModels() {
         const id = ++state.modelRequest;
         state.modelStatus = 'loading';
+        $('officialChannels').textContent = '加载中…';
         showMessage('noticeState', '正在加载公告…', {loading: true});
         $('noticeList').replaceChildren();
         $('noticeCount').textContent = '—';
@@ -556,12 +578,15 @@
                 if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('模型数据格式异常。');
                 state.models = data;
                 state.modelStatus = 'ready';
+                const channels = Object.values(data.model || {}).map(model => model?.of).filter(name => typeof name === 'string' && name.trim() && name !== 'auto');
+                $('officialChannels').textContent = [...new Set(channels)].join('、') || '暂无';
                 renderNotices(data.notice);
             } catch (error) {
                 if (id !== state.modelRequest) return;
                 state.models = null;
                 state.modelStatus = 'error';
                 state.modelError = error.message;
+                $('officialChannels').textContent = '加载失败';
                 showMessage('noticeState', `公告加载失败：${error.message}`, {error: true, login: error.auth, retry: loadModels});
             }
             renderProviders();
@@ -1115,7 +1140,7 @@
         state.saving = value;
         updateRefresh();
         $('logoutButton').disabled = value;
-        $('rotateApiKey').disabled = value || state.accountStatus !== 'ready';
+        updateKeyButtons();
         $('confirmRotate').disabled = value;
         if (value) hideProviderOptions();
         document.querySelectorAll('.provider-select').forEach(select => {
@@ -1230,19 +1255,22 @@
         }
         toast(`${label} 已复制`);
     }
-    async function rotateKey() {
-        if (state.saving || !state.account) return;
+    async function rotateKey(suffix) {
+        if (state.saving || state.accountStatus !== 'ready') return;
         setSaving(true);
         $('rotateError').hidden = true;
         $('confirmRotate').textContent = '正在重置…';
         try {
-            const data = await api('/api/gpt5_apikey', {rotate: true});
-            if (typeof data.api_key !== 'string' || !data.api_key.startsWith('sk-')) throw new Error('服务器没有返回有效的新密钥。');
+            const data = await api('/api/gpt5_apikey', {['rotate' + suffix]: true});
+            const field = 'api_key' + suffix;
+            if (typeof data[field] !== 'string' || !data[field].startsWith('sk-')) throw new Error('服务器没有返回有效的新密钥。');
             if (state.accountStatus !== 'ready') return;
-            state.account.api_key = data.api_key;
-            renderAccount();
+            const input = $('apiKeyValue' + suffix);
+            state.account[field] = data[field];
+            setKeyVisible(suffix, false);
+            input.value = data[field];
             $('rotateDialog').close();
-            toast('API Key 已重置，旧密钥已失效。');
+            toast(`${input.labels[0].textContent}已重置，旧密钥已失效。`);
         } catch (error) {
             if (error.auth) {
                 expireSession();
@@ -1254,7 +1282,6 @@
         } finally {
             setSaving(false);
             $('confirmRotate').textContent = '确认重置';
-            ['copyApiKey', 'toggleApiKey'].forEach(id => { $(id).disabled = state.accountStatus !== 'ready'; });
         }
     }
 
@@ -1544,12 +1571,7 @@
         });
         if ($('sidebar').contains(document.activeElement) && mobile.matches) $('menuToggle').focus();
         setMenu(false);
-        if (page !== 'credentials') {
-            $('apiKeyValue').type = 'password';
-            $('toggleApiKey').setAttribute('aria-pressed', 'false');
-            $('toggleApiKey').setAttribute('aria-label', '显示 API Key');
-            $('toggleApiKey').title = '显示 API Key';
-        }
+        if (page !== 'credentials') keySuffixes.forEach(suffix => setKeyVisible(suffix, false));
         if (page === 'wallet') renderWallet();
         if (page === 'history' && !state.logLoaded && !state.logLoading) loadLogs();
         if (page === 'models' && changed) renderProviders();
@@ -1626,17 +1648,19 @@
         const rect = dialog.getBoundingClientRect();
         if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();
     }));
-    $('toggleApiKey').addEventListener('click', () => {
-        const showing = $('apiKeyValue').type === 'password';
-        $('apiKeyValue').type = showing ? 'text' : 'password';
-        $('toggleApiKey').setAttribute('aria-pressed', String(showing));
-        $('toggleApiKey').setAttribute('aria-label', showing ? '隐藏 API Key' : '显示 API Key');
-        $('toggleApiKey').title = showing ? '隐藏 API Key' : '显示 API Key';
-    });
-    $('copyApiKey').addEventListener('click', () => copyValue('apiKeyValue', 'API Key'));
-    $('copyBaseUrl').addEventListener('click', () => copyValue('baseUrlValue', 'Base URL'));
-    $('rotateApiKey').addEventListener('click', () => { $('rotateError').hidden = true; $('rotateDialog').showModal(); });
-    $('confirmRotate').addEventListener('click', rotateKey);
+    for (const suffix of keySuffixes) {
+        const input = $('apiKeyValue' + suffix);
+        const label = input.labels[0].textContent;
+        $('toggleApiKey' + suffix).addEventListener('click', () => setKeyVisible(suffix, input.type === 'password'));
+        $('copyApiKey' + suffix).addEventListener('click', () => copyValue(input.id, label));
+        $('copyBaseUrl' + suffix).addEventListener('click', () => copyValue('baseUrlValue' + suffix, 'Base URL'));
+        $('rotateApiKey' + suffix).addEventListener('click', () => {
+            $('rotateTitle').textContent = '重置 ' + label;
+            $('rotateError').hidden = true;
+            $('confirmRotate').onclick = () => rotateKey(suffix);
+            $('rotateDialog').showModal();
+        });
+    }
     $('modelSearch').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderProviders, 180); });
     document.querySelectorAll('[data-model-type]').forEach(button => button.addEventListener('click', () => {
         state.modelType = button.dataset.modelType;

@@ -6,9 +6,9 @@
     <meta name="color-scheme" content="light">
     <title>概览 · NEUQ Console</title>
     <link rel="icon" href="/favicon.ico">
-    <link rel="stylesheet" href="style.css?v=1118v2">
+    <link rel="stylesheet" href="style.css?v=1210v3">
     <script src="/auth.js?v=0918v1" defer></script>
-    <script src="app.js?v=1207v1" defer></script>
+    <script src="app.js?v=1210v5" defer></script>
 </head>
 <body>
     <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -154,12 +154,24 @@
             <section id="credentialsPage" class="page-section" aria-label="API Key" hidden>
                 <div id="credentialsState" class="state-message" role="status" hidden></div>
                 <section class="panel key-panel" aria-labelledby="keyTitle">
-                    <div class="panel-heading"><div><h2 id="keyTitle"><span class="quick-icon accent-soft"><svg class="icon"><use href="#i-key"/></svg></span>API Key</h2><p>使用你的专属密钥，将模型接入应用。</p></div><span class="tag">账户密钥</span></div>
+                    <div class="panel-heading"><h2 id="keyTitle"><span class="quick-icon accent-soft"><svg class="icon"><use href="#i-key"/></svg></span>API Key1</h2><span class="tag">账户密钥</span></div>
                     <div class="key-fields">
-                        <div class="field"><label for="apiKeyValue">API Key</label><div class="input-group"><input id="apiKeyValue" type="password" placeholder="登录后查看 API Key" readonly autocomplete="off" spellcheck="false"><button id="toggleApiKey" class="icon-button" type="button" aria-label="显示 API Key" title="显示 API Key" aria-pressed="false" disabled><svg class="icon small"><use href="#i-eye"/></svg></button><button id="copyApiKey" class="icon-button" type="button" aria-label="复制 API Key" title="复制 API Key" disabled><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
+                        <div class="field"><label for="apiKeyValue">API Key1</label><div class="input-group"><input id="apiKeyValue" type="password" placeholder="登录后查看 API Key1" readonly autocomplete="off" spellcheck="false"><button id="toggleApiKey" class="icon-button" type="button" aria-label="显示 API Key1" title="显示 API Key1" aria-pressed="false" disabled><svg class="icon small"><use href="#i-eye"/></svg></button><button id="copyApiKey" class="icon-button" type="button" aria-label="复制 API Key1" title="复制 API Key1" disabled><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
                         <div class="field"><label for="baseUrlValue">Base URL</label><div class="input-group"><input id="baseUrlValue" type="text" value="https://api.neuqboard.cn/v1" readonly spellcheck="false"><button id="copyBaseUrl" class="icon-button" type="button" aria-label="复制 Base URL" title="复制 Base URL"><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
                     </div>
-                    <div class="key-footer"><p>请妥善保管密钥，重置后旧密钥将立即失效。</p><button id="rotateApiKey" class="button button-danger-soft" type="button" aria-haspopup="dialog" disabled><svg class="icon small"><use href="#i-refresh"/></svg>重置密钥</button></div>
+                    <div class="key-footer"><p>调用模型广场中选择的渠道</p><button id="rotateApiKey" class="button button-danger-soft" type="button" aria-haspopup="dialog" disabled><svg class="icon small"><use href="#i-refresh"/></svg>重置密钥</button></div>
+                </section>
+                <section class="panel key-panel" aria-labelledby="keyTitle2">
+                    <div class="panel-heading"><h2 id="keyTitle2"><span class="quick-icon accent-soft"><svg class="icon"><use href="#i-key"/></svg></span>API Key2</h2><span class="tag">官渠密钥</span></div>
+                    <div class="key-fields">
+                        <div class="field"><label for="apiKeyValue2">API Key2</label><div class="input-group"><input id="apiKeyValue2" type="password" placeholder="登录后查看 API Key2" readonly autocomplete="off" spellcheck="false"><button id="toggleApiKey2" class="icon-button" type="button" aria-label="显示 API Key2" title="显示 API Key2" aria-pressed="false" disabled><svg class="icon small"><use href="#i-eye"/></svg></button><button id="copyApiKey2" class="icon-button" type="button" aria-label="复制 API Key2" title="复制 API Key2" disabled><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
+                        <div class="field"><label for="baseUrlValue2">Base URL</label><div class="input-group"><input id="baseUrlValue2" type="text" value="https://api.neuqboard.cn/v1" readonly spellcheck="false"><button id="copyBaseUrl2" class="icon-button" type="button" aria-label="复制 Base URL" title="复制 Base URL"><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
+                    </div>
+                    <div class="key-footer"><div><p>调用官方渠道。</p><p id="officialChannelRow" hidden>目前官方渠道为：<span id="officialChannels">加载中…</span></p></div><button id="rotateApiKey2" class="button button-danger-soft" type="button" aria-haspopup="dialog" disabled><svg class="icon small"><use href="#i-refresh"/></svg>重置密钥</button></div>
+                    <details id="officialKeyDetails" class="key-details" hidden>
+                        <summary>API Key2和API Key1有什么不同？</summary>
+                        <p>API Key2 没有特色，稳定不折腾，踏踏实实用。折腾过就会确信：时间就是金钱，稳定压倒一切。直接代理官方接口</p>
+                    </details>
                 </section>
             </section>
 
@@ -192,7 +204,7 @@
         </main>
     </div>
     <dialog id="noticeDialog" aria-labelledby="noticeDialogTitle"><div class="dialog-heading"><div><p class="eyebrow">ANNOUNCEMENTS</p><h2 id="noticeDialogTitle">全部公告</h2></div><button class="icon-button" type="button" data-close-dialog aria-label="关闭公告"><svg class="icon"><use href="#i-close"/></svg></button></div><p class="notice-warning">内部供应网页，禁止对外宣传本站</p><ul id="allNoticeList" class="notice-list"></ul><div class="dialog-actions"><button class="button button-primary" type="button" data-close-dialog>我知道了</button></div></dialog>
-    <dialog id="rotateDialog" class="small-dialog" aria-labelledby="rotateTitle" aria-describedby="rotateDescription"><div class="dialog-heading"><h2 id="rotateTitle">重置 API Key</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div><p id="rotateDescription">重置后，旧密钥将立即失效。使用旧密钥的应用需要更新为新密钥。</p><p id="rotateError" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button class="button button-white" type="button" data-close-dialog autofocus>取消</button><button id="confirmRotate" class="button button-danger" type="button">确认重置</button></div></dialog>
+    <dialog id="rotateDialog" class="small-dialog" aria-labelledby="rotateTitle" aria-describedby="rotateDescription"><div class="dialog-heading"><h2 id="rotateTitle">重置密钥</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div><p id="rotateDescription">这把密钥将立即失效，请更新使用它的应用。另一把密钥不受影响。</p><p id="rotateError" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button class="button button-white" type="button" data-close-dialog autofocus>取消</button><button id="confirmRotate" class="button button-danger" type="button">确认重置</button></div></dialog>
     <div id="tokenTooltip" class="token-tooltip" role="tooltip" hidden><dl id="tokenDetailList" class="token-detail-list"></dl></div>
     <div id="modelLogTooltip" class="model-log-tooltip" role="tooltip" hidden></div>
     <div id="providerOptions" class="provider-options" role="listbox" aria-label="Provider" hidden></div>
