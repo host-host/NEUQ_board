@@ -30,8 +30,7 @@ void admin_card_create(http_para* a){
     for(int i=1;i<=amount;i++){
         char key[41]={0};
         card_* c;
-        int p=mylib_random_string(key,40);
-        if(p!=40)return http_send(a,H500 Hjson Hc0,"{\"error\":{\"message\":\"rand error.\"}}",0);
+        mylib_random_string(key,40);
         if(!(c=(card_*)ndb2_got(card_db,key,sizeof(card_))))return http_send(a,H500 Hjson Hc0,"{\"error\":{\"message\":\"db error.\"}}",0);
         c->value=value;
         c->createtime=time(0);

@@ -5,14 +5,13 @@
 #include <string.h>
 #include <unistd.h>
 
-size_t mylib_random_string(char* out,size_t n){
+void mylib_random_string(char* out,size_t n){
     static const char chars[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     unsigned char tmp[256];
     for(size_t l=0;l<n;) {
-        if(RAND_bytes(tmp,sizeof(tmp))!=1)return l;
+        while(RAND_bytes(tmp,sizeof(tmp))!=1);
         for(size_t i=0;i<256&&l<n;i++)if(tmp[i]<248)out[l++]=chars[tmp[i]%62];
     }
-    return n;
 }
 void mylib_sha256(const void* data,size_t n,char out[44]){
     static const char chars[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

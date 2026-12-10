@@ -137,10 +137,11 @@ void gpt5_apikey(http_para* a) {
         char* saved=(char*)ndb2_got(provider_db,key.c_str(),provider.size()+1);
         if(saved)memcpy(saved,provider.c_str(),provider.size()+1);
     }
-    if(!p->gptapikey[0]||rotate)mylib_random_string(p->gptapikey,19);
+    char apikey[31];
+    if(!get_apikey(p,rotate,apikey))return ERROR(H500,"Cannot get API key.");
     if(!p->token_limit&&p->admin)p->token_limit=10000000ULL;
     cppJSON ans("{}");
-    ans.insert("api_key",(string)"sk-"+p->userid+p->gptapikey);
+    ans.insert("api_key",(string)apikey);
     ans.insert("token_limit",(double)p->token_limit);
     ans.insert("token_used",(double)p->token_used);
     ans.insert("admin",p->admin!=0);
@@ -459,16 +460,18 @@ void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,
         fclose(fout);
     }
 }
-#define key_find(str) do{char*t=strcasestr(a->get,str);if(t)tmp=t+strlen(str);}while(0)
-user_* gpt5_api_user(http_para* a,string* apikey=nullptr) {
+#define key_find(str) do{char*t=strcasestr(a->get,str);if(t&&t<a->get+a->n)tmp=t+strlen(str);}while(0)
+user_* gpt5_api_user(http_para* a) {
     char *tmp=0;
-    key_find("Authorization: Bearer sk-");
-    if(!tmp)key_find("Authorization: sk-");
-    if(!tmp)key_find("x-api-key: sk-");
-    user_* p=getuser_by_id(tmp);
-    if(p&&tmp&&memcmp(tmp+8,p->gptapikey,19))p=0;
-    if(p&&apikey)*apikey="sk-"+string(tmp,27);
-    return p;
+    key_find("\nAuthorization: Bearer sk-");
+    if(!tmp)key_find("\nAuthorization: sk-");
+    if(!tmp)key_find("\nx-api-key: sk-");
+    if(!tmp||a->get+a->n-tmp<29)return 0;
+    const char* end=tmp+27;
+    while(*end==' '||*end=='\t')end++;
+    if(*end!='\r'||end[1]!='\n')return 0;
+    string key="sk-"+string(tmp,27);
+    return getuser_by_apikey(key.c_str());
 }
 struct cache_entry{
     long long time,cache;

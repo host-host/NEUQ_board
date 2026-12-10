@@ -37,9 +37,7 @@ void gpt4_adduseage(const char* userid,const char* model,long long tokens,long l
 void gpt4_askuseage(http_para* a){
     cppJSON req(a->get+a->n),ans("{}");
     std::string apikey=req["apikey"].valuestring();
-    if(apikey.length()<3+8+19)return ERROR(H400,"Invalid API key.");
-    user_* p=getuser_by_id(apikey.c_str()+3);
-    if(p&&memcmp(apikey.c_str()+3+8,p->gptapikey,19))p=0;
+    user_* p=getuser_by_apikey(apikey.c_str());
     if(!p)return ERROR(H400,"Invalid API key.");
     char key[48]={0};
     memcpy(key,p->userid,8);

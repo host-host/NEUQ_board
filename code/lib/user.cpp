@@ -9,9 +9,11 @@
 #define ll long long
 #include"check48.h"
 ndb2 user/*id(8B字符串)->user_*/,name2id/*char[24]->id(8B字符串)*/;
+ndb2 apikey_db/*完整27位密钥->userid(8B)*/;
 void user_init(){
 	user=ndb2_init("/web/res/pri/user.ndb2");
 	name2id=ndb2_init("/web/res/pri/name2id.ndb2");//id:8
+	apikey_db=ndb2_init("/web/res/pri/apikey.ndb2");
 }
 static inline const char* idkey(const void* id8,char* buf9){
 	memcpy(buf9,id8,8);
@@ -54,6 +56,34 @@ user_* getuser_by_id(const char* id){
 	user_* p1=(user_*)ndb2_got(user,kb,0);
 	if(p1&&ndb2_gotmaxlen(p1)<(ll)sizeof(user_))p1=(user_*)ndb2_got(user,kb,sizeof(user_));
 	return p1;
+}
+user_* getuser_by_apikey(const char* key){
+	if(!apikey_db||strlen(key)!=30||strncmp(key,"sk-",3))return 0;
+	ll* owner=(ll*)ndb2_got(apikey_db,key+3,0);
+	if(!owner)return 0;
+	ll id=__atomic_load_n(owner,__ATOMIC_ACQUIRE);
+	return id?getuser_by_id((const char*)&id):0;
+}
+int get_apikey(user_* account,int rotate,char key[31]){
+	static int apikey_lock;
+	if(!apikey_db)return 0;
+	memcpy(key,"sk-",3);
+	LOCK(&apikey_lock);
+	if(rotate||!account->apikey1[0]){
+		key[30]=0;
+		do{
+			mylib_random_string(key+3,27);
+		}while(ndb2_got(apikey_db,key+3,0));
+		ll* owner=(ll*)ndb2_got(apikey_db,key+3,8);
+		if(!owner){UNLOCK(apikey_lock);return 0;}
+		if(account->apikey1[0])ndb2_del(apikey_db,account->apikey1);
+		memcpy(account->apikey1,key+3,28);
+		ll id;
+		memcpy(&id,account->userid,8);
+		__atomic_store_n(owner,id,__ATOMIC_RELEASE);
+	}else memcpy(key+3,account->apikey1,28);
+	UNLOCK(apikey_lock);
+	return 1;
 }
 void login(http_para* ssl){
 	char* name=ssl->get+ssl->n,*pwd=name+strlen(name)+1;
@@ -107,7 +137,6 @@ void reg(http_para* ssl){
 	memcpy(a.pwd,pwd,min(strlen(pwd),23));
 	memcpy(a.email,email,min(strlen(email),79));
 	memcpy(a.phone,phone,min(strlen(phone),19));
-	mylib_random_string(a.gptapikey,19);
 	if((p=(ll*)ndb2_got(name2id,a.name,0)))return http_send(ssl,Hok Hhtml Hc0,"This user already exists.",0);
 	if(!(p=(ll*)ndb2_got(name2id,a.name,8)))return http_send(ssl,Hok Htxt Hc0,"server error! D3F",0);
 	char kb[9]={0};
@@ -120,6 +149,8 @@ void reg(http_para* ssl){
 	memcpy(p1,&a,sizeof(user_));
 	memcpy(p1->userid,kb,8);
 	p1->userid[8]=0;
+	char key[31];
+	get_apikey(p1,0,key);
 	http_send(ssl,Hok Hhtml Hc0,"OK",0);
 }
 void logout(http_para *ssl){
