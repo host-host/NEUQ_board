@@ -27,9 +27,9 @@
     const balanceFormat = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const STABILITY_BUCKETS = 3 * 24 * 4;
     const STABILITY_BUCKET_MS = 15 * 60 * 1000;
-    const NOTICE_LAST_SHOWN_KEY = 'neuq.token.noticeLastShownAt';
-    const NOTICE_POPUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
-    let noticeShownThisVisit = false;
+    const NOTICE_READ_KEY = 'neuq.token.readNotices';
+    let noticeSnapshot = '[]', readNotices = null;
+    try { readNotices = localStorage.getItem(NOTICE_READ_KEY); } catch (_) {}
     let toastTimer;
     let searchTimer;
     let tokenTooltipTimer;
@@ -338,7 +338,7 @@
         const noticesAllowed = canShowNotices();
         $('noticePanel').hidden = !noticesAllowed;
         if (!noticesAllowed && $('noticeDialog').open) $('noticeDialog').close();
-        if (noticesAllowed) maybeShowNotices();
+        updateNoticeBell();
     }
 
     function walletRemaining() {
@@ -565,6 +565,7 @@
     async function loadModels() {
         const id = ++state.modelRequest;
         state.modelStatus = 'loading';
+        updateNoticeBell();
         $('officialChannels').textContent = '加载中…';
         showMessage('noticeState', '正在加载公告…', {loading: true});
         $('noticeList').replaceChildren();
@@ -585,6 +586,7 @@
                 if (id !== state.modelRequest) return;
                 state.models = null;
                 state.modelStatus = 'error';
+                updateNoticeBell();
                 state.modelError = error.message;
                 $('officialChannels').textContent = '加载失败';
                 showMessage('noticeState', `公告加载失败：${error.message}`, {error: true, login: error.auth, retry: loadModels});
@@ -607,31 +609,28 @@
         $('allNoticesButton').hidden = notices.length <= 3;
         $('noticeState').hidden = notices.length > 0;
         if (!notices.length) showMessage('noticeState', '暂无公告，有新的消息会在这里告诉你。');
-        maybeShowNotices();
+        $('noticeDialogEmpty').hidden = notices.length > 0;
+        noticeSnapshot = JSON.stringify(notices.map(({content, time}) => [content, typeof time === 'string' ? time : '']));
+        updateNoticeBell();
     }
     function canShowNotices() {
         return state.accountStatus === 'ready' && state.account?.admin === true;
     }
-    function showNotices() {
-        if (!canShowNotices() || $('noticeDialog').open || !$('allNoticeList').children.length) return;
-        $('noticeDialog').showModal();
-        noticeShownThisVisit = true;
-        try {
-            localStorage.setItem(NOTICE_LAST_SHOWN_KEY, String(Date.now()));
-        } catch (_) {
-            // 本地存储不可用时，本次访问仍只自动展示一次。
-        }
+    function updateNoticeBell() {
+        const bell = $('noticeBell');
+        bell.hidden = !canShowNotices();
+        bell.disabled = state.modelStatus !== 'ready';
+        const unread = !bell.hidden && !bell.disabled && noticeSnapshot !== (readNotices ?? '[]');
+        bell.classList.toggle('unread', unread);
+        bell.title = unread ? '公告（有更新）' : '公告';
+        bell.setAttribute('aria-label', bell.title);
     }
-    function maybeShowNotices() {
-        if (!canShowNotices() || noticeShownThisVisit || document.hidden || !$('allNoticeList').children.length || document.querySelector('dialog[open]')) return;
-        const now = Date.now();
-        try {
-            const lastShown = Number(localStorage.getItem(NOTICE_LAST_SHOWN_KEY));
-            if (Number.isFinite(lastShown) && lastShown > 0 && lastShown <= now && now - lastShown < NOTICE_POPUP_INTERVAL_MS) return;
-        } catch (_) {
-            // 不因浏览器禁用本地存储而阻断公告展示。
-        }
-        showNotices();
+    function showNotices() {
+        if (!canShowNotices() || state.modelStatus !== 'ready' || $('noticeDialog').open) return;
+        $('noticeDialog').showModal();
+        readNotices = noticeSnapshot;
+        try { localStorage.setItem(NOTICE_READ_KEY, readNotices); } catch (_) {}
+        updateNoticeBell();
     }
 
     function providerConfig(config, id) { return id === 'auto' ? config?.auto : state.models?.provider?.[id]; }
@@ -1641,9 +1640,13 @@
         }
     });
     $('allNoticesButton').addEventListener('click', showNotices);
-    document.addEventListener('visibilitychange', maybeShowNotices);
+    $('noticeBell').addEventListener('click', showNotices);
+    window.addEventListener('storage', event => {
+        if (event.key !== NOTICE_READ_KEY && event.key !== null) return;
+        readNotices = event.newValue;
+        updateNoticeBell();
+    });
     document.querySelectorAll('[data-close-dialog]').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
-    document.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('close', maybeShowNotices));
     document.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('click', event => {
         const rect = dialog.getBoundingClientRect();
         if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();

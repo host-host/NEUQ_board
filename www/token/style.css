@@ -73,6 +73,12 @@ svg { flex-shrink: 0; }
 .topbar-apps { display: flex; align-items: center; gap: 20px; }
 .topbar-chat { display: flex; align-items: center; gap: 8px; color: #57534e; font-size: 14px; white-space: nowrap; }
 .topbar-chat:hover { color: var(--accent); }
+#noticeBell { position: relative; }
+#noticeBell.unread::after { content: ''; position: absolute; top: 3px; right: 4px; width: 10px; height: 10px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 2px var(--surface); animation: notice-pulse 1.4s ease-in-out infinite; }
+@keyframes notice-pulse {
+    0%, 100% { transform: scale(.2); }
+    50% { transform: scale(1.5); background: #ff3838; box-shadow: 0 0 0 2px var(--surface), 0 0 0 5px #dc262644; }
+}
 .user-link { display: flex; align-items: center; gap: 10px; padding: 4px 0; background: transparent; font-size: 14px; max-width: 210px; }
 .account-menu { position: relative; }
 .account-chevron { color: var(--muted); transition: transform .18s; }

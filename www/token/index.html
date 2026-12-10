@@ -6,9 +6,9 @@
     <meta name="color-scheme" content="light">
     <title>概览 · NEUQ Console</title>
     <link rel="icon" href="/favicon.ico">
-    <link rel="stylesheet" href="style.css?v=1210v3">
+    <link rel="stylesheet" href="style.css?v=1210v9">
     <script src="/auth.js?v=0918v1" defer></script>
-    <script src="app.js?v=1210v5" defer></script>
+    <script src="app.js?v=1210v6" defer></script>
 </head>
 <body>
     <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -57,6 +57,7 @@
                     <a class="topbar-chat" href="/gpt">开始对话 <svg class="icon small" aria-hidden="true"><use href="#i-arrow"/></svg></a>
                     <a class="topbar-chat" href="/draw/">AI 画图 <svg class="icon small" aria-hidden="true"><use href="#i-image"/></svg></a>
                 </nav>
+                <button id="noticeBell" class="icon-button" type="button" aria-label="公告" title="公告" aria-haspopup="dialog" aria-controls="noticeDialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-bell"/></svg></button>
                 <a id="userLink" class="user-link" href="/login">登录</a>
                 <div id="accountMenu" class="account-menu" hidden>
                     <button id="userMenuToggle" class="user-link" type="button" aria-expanded="false" aria-controls="accountDropdown"><span id="userAvatar" class="user-avatar">N</span><span id="userName">账户</span><svg class="icon small account-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button>
@@ -204,7 +205,7 @@
             <footer class="main-footer"><span>NEUQ Board <span class="footer-divider">/</span> Console</span><span id="updatedAt">欢迎使用控制台</span></footer>
         </main>
     </div>
-    <dialog id="noticeDialog" aria-labelledby="noticeDialogTitle"><div class="dialog-heading"><div><p class="eyebrow">ANNOUNCEMENTS</p><h2 id="noticeDialogTitle">全部公告</h2></div><button class="icon-button" type="button" data-close-dialog aria-label="关闭公告"><svg class="icon"><use href="#i-close"/></svg></button></div><p class="notice-warning">内部供应网页，禁止对外宣传本站</p><ul id="allNoticeList" class="notice-list"></ul><div class="dialog-actions"><button class="button button-primary" type="button" data-close-dialog>我知道了</button></div></dialog>
+    <dialog id="noticeDialog" aria-labelledby="noticeDialogTitle"><div class="dialog-heading"><div><p class="eyebrow">ANNOUNCEMENTS</p><h2 id="noticeDialogTitle">全部公告</h2></div><button class="icon-button" type="button" data-close-dialog aria-label="关闭公告"><svg class="icon"><use href="#i-close"/></svg></button></div><p class="notice-warning">内部供应网页，禁止对外宣传本站</p><ul id="allNoticeList" class="notice-list"></ul><p id="noticeDialogEmpty" class="state-message compact" hidden>暂无公告。</p><div class="dialog-actions"><button class="button button-primary" type="button" data-close-dialog>我知道了</button></div></dialog>
     <dialog id="rotateDialog" class="small-dialog" aria-labelledby="rotateTitle" aria-describedby="rotateDescription"><div class="dialog-heading"><h2 id="rotateTitle">重置密钥</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div><p id="rotateDescription">这把密钥将立即失效，请更新使用它的应用。另一把密钥不受影响。</p><p id="rotateError" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button class="button button-white" type="button" data-close-dialog autofocus>取消</button><button id="confirmRotate" class="button button-danger" type="button">确认重置</button></div></dialog>
     <div id="tokenTooltip" class="token-tooltip" role="tooltip" hidden><dl id="tokenDetailList" class="token-detail-list"></dl></div>
     <div id="modelLogTooltip" class="model-log-tooltip" role="tooltip" hidden></div>
