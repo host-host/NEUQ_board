@@ -531,7 +531,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         b=gpt6_work3(a,a->get+a->n,model.c_str(),config["provider"][provider],format,last,want,config["model"][model]["price"].has("makecache"),isauto);
         b.start_ns=startns_p;
         startns_p=b.end_ns;
-        if(b.stable==0||config["file"]==true)makelog(&b,model.c_str(),a->get+a->n,p->name,provider,isauto);//写入日志文件
+        if((b.stable==0||config["file"]==true)&&!official)makelog(&b,model.c_str(),a->get+a->n,p->name,provider,isauto);//写入日志文件
         if(!b.send){
             if(!startns)startns=b.start_ns;
             if(b.end_ns-startns>(135)*1000000000ll){//2分钟后就不再重试渠道了
@@ -580,7 +580,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         }
     }
     if(config["nohistory"]==true)return;//可以在配置文件里不让进历史记录（磁盘要满了的临时处理方法）
-    if(!array_name)return;//image 不进历史记录功能
+    if(!array_name||official)return;//image 不进历史记录功能
     cppJSON input=req[array_name].clone();
     req.clear();//内存优化
     cppJSON oldinput=my_format(input,format);

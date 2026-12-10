@@ -29,25 +29,25 @@ sudo nohup ./build/1001 &
 using namespace std;
 #define ll long long
 int main(){
-    ndb2 content_db=ndb2_init_readonly("/web/res/pri/gpt5content.ndb2");//_freespace
-    ndb2 content_db2=ndb2_init("/web/res/pri/gpt5content2.ndb2");
-    char key[48]={0};
-    content *p;
-    long long ns=0;
-    map<string,long long>mp;
-    while((p=(content*)ndb2_next(content_db,key))){
-        long long n=ndb2_gotmaxlen(p);
-        n=strlen(p->content)+1+sizeof(content);
-        ns+=n;
-        // mp[(string)((((content*)p)->ownername))]+=n;
-        void*q=ndb2_got(content_db2,key,n);
-        if(!q){
-            printf("!!!\n");
-            return 0;
-        }
-        memcpy(q,p,n);
-    }
-    for(auto i:mp)printf("%s %lf\n",i.first.c_str(),(double)i.second/1e9);
-    printf("ok %lld\n",ns);
+    ndb2 content_db=ndb2_init_freespace("/web/res/pri/gpt5content.ndb2");//
+    // ndb2 content_db2=ndb2_init("/web/res/pri/gpt5content2.ndb2");
+    // char key[48]={0};
+    // content *p;
+    // long long ns=0;
+    // map<string,long long>mp;
+    // while((p=(content*)ndb2_next(content_db,key))){
+    //     long long n=ndb2_gotmaxlen(p);
+    //     n=strlen(p->content)+1+sizeof(content);
+    //     ns+=n;
+    //     // mp[(string)((((content*)p)->ownername))]+=n;
+    //     void*q=ndb2_got(content_db2,key,n);
+    //     if(!q){
+    //         printf("!!!\n");
+    //         return 0;
+    //     }
+    //     memcpy(q,p,n);
+    // }
+    // for(auto i:mp)printf("%s %lf\n",i.first.c_str(),(double)i.second/1e9);
+    // printf("ok %lld\n",ns);
     return 0;
 }
