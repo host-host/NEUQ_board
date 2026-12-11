@@ -415,7 +415,7 @@ static size_t gpt6body(void* ptr,size_t size,size_t count,void* userdata) {
         ans->issse=strcasestr(ans->header.c_str(),"text/event-stream")?2:1;
         string head=httpcode(status);
         head+=ans->issse==2?Hsse Hc0 Hclo "\r\n":Hjson Hc0 Hclo "\r\n";
-        if(ans->a)ans->ca+=head;
+        if(ans->a&&ans->headsend!=2)ans->ca+=head;
     }
     string tmp((char*)ptr,n);
     if(ans->issse==2)ans->bodydelta+=tmp;
@@ -435,6 +435,20 @@ static size_t gpt6body(void* ptr,size_t size,size_t count,void* userdata) {
     if(ans->send)gpt6_flush(ans);
     else if(ans->stable>=1000)return 0;//渠道炸了，立刻切下一个渠道
     return n;
+}
+static int gpt6_alive(void* userdata,curl_off_t,curl_off_t,curl_off_t,curl_off_t){//上游迟迟不发首字时给客户端保活
+    gpt6_ret* ans=(gpt6_ret*)userdata;
+    if(!ans->headsend||!ans->a||(ans->send&&ans->issse))return 0;//真实内容开始下发后不再保活
+    ll now=gpt6_now_ns();
+    if(now-ans->alive_ns<ans->headsend_interval*NANOSECONDS_PER_SECOND)return 0;
+    ans->alive_ns=now;
+    string s;
+    if(ans->headsend==1)s=(string)httpcode(200)+Hsse Hc0 Hclo "\r\n";
+    if(ans->headsend==1&&ans->issse&&ans->ca.find("\r\n\r\n")!=string::npos)ans->ca.erase(0,ans->ca.find("\r\n\r\n")+4);//上游的头已经进了ca但还没发，删掉防止发两个头
+    ans->headsend=2;
+    s+=": keep-alive\n\n";
+    http_send(ans->a,0,s.data(),s.size());
+    return 0;
 }
 static bool gpt6_gzip(const string& input,string& output){
     if(input.size()<1024||input.size()>UINT_MAX)return false;
@@ -526,11 +540,14 @@ static void gpt6_responses_sum2rea(cppJSON& request){
         }
     }
 }
-gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON conf,const char* format,bool send_before_first,ll fakewant,bool hasmakecache,bool isauto){
+gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON conf,const char* format,bool send_before_first,ll fakewant,bool hasmakecache,bool isauto,int headsend,int headsend_interval){
     if(conf["map"][model].IsString())model=conf["map"][model].a->valuestring;
     gpt6_ret ans{};
     ans.fakewant=fakewant*conf["fakewant"].valuedouble();
     ans.isauto=isauto;
+    ans.headsend=headsend;
+    ans.headsend_interval=headsend_interval;
+    ans.alive_ns=gpt6_now_ns();
     ans.hasmakecache=hasmakecache;
     ans.send=send_before_first;
     ans.a=a;
@@ -613,6 +630,11 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
     curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,60L);
     curl_easy_setopt(curl,CURLOPT_TIMEOUT,3600L);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
+    if(ans.headsend){
+        curl_easy_setopt(curl,CURLOPT_XFERINFOFUNCTION,gpt6_alive);
+        curl_easy_setopt(curl,CURLOPT_XFERINFODATA,&ans);
+        curl_easy_setopt(curl,CURLOPT_NOPROGRESS,0L);
+    }
     if(!proxy.empty()){
         curl_easy_setopt(curl,CURLOPT_PROXY,proxy.c_str());
         curl_easy_setopt(curl,CURLOPT_NOPROXY,"");

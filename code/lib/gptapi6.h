@@ -28,9 +28,11 @@ struct gpt6_ret{
     int stable;//0不知道 1正常 2~999用户请求有问题 >=1000上游炸了
     unsigned char finish_reason;//0无，1 stop，2 length，3 tool_calls，4 content_filter，5 other
     bool send,hasmakecache,isauto;
+    int headsend,headsend_interval;//headsend：0不启用 1启用但没发头 2已发头；interval单位秒
+    long long alive_ns;//上次keep-alive时间
     std::string ca;
 };
 void gpt6_flush(gpt6_ret* ans);
 long long gpt6_now_ns();
-gpt6_ret gpt6_work3(http_para* a,const char*message,const char*model,cppJSON conf,const char*format,bool send_before_first=true,long long fakewant=0,bool hasmakecache=0,bool isauto=false);
+gpt6_ret gpt6_work3(http_para* a,const char*message,const char*model,cppJSON conf,const char*format,bool send_before_first=true,long long fakewant=0,bool hasmakecache=0,bool isauto=false,int headsend=0,int headsend_interval=0);
 #endif

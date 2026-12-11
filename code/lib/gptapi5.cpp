@@ -526,10 +526,14 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     long long startns=0;
     char cachekey[44]={0};
     int want=proret.isauto?gpt5_cache_want(p,format,model,req,array_name,cachekey):0;//只有auto渠道fake缓存
+    int headsend_interval=config.has("headsend_interval")?(int)config["headsend_interval"].valuedouble():30;//0表示关闭
+    bool pre_issse=req["stream"]==true||strcmp(format,"gemini")==0;//gemini只接流式端点
+    int headsend=proret.isauto&&pre_issse&&headsend_interval>0;//只对auto渠道的流式请求保活
     for(int k=0;k<(int)proret.providers.size();k++){
         string& provider=proret.providers[k].provider;
         bool isauto=proret.isauto,last=k+1==(int)proret.providers.size();
-        b=gpt6_work3(a,a->get+a->n,model.c_str(),config["provider"][provider],format,last,want,config["model"][model]["price"].has("makecache"),isauto);
+        b=gpt6_work3(a,a->get+a->n,model.c_str(),config["provider"][provider],format,last,want,config["model"][model]["price"].has("makecache"),isauto,headsend,headsend_interval);
+        headsend=b.headsend;
         b.start_ns=startns_p;
         startns_p=b.end_ns;
         if((b.stable==0||config["file"]==true)&&!official)makelog(&b,model.c_str(),a->get+a->n,p->name,provider,isauto);//写入日志文件
