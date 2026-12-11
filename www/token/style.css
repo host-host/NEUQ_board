@@ -362,8 +362,6 @@ tbody tr:hover { background: var(--background); }
 .token-button:hover { color: var(--accent-hover); }
 .charged { color: var(--ink); font-weight: 600; }
 .charged.increase { color: #26734d; }
-.image-count { color: #76518f; }
-.token-button.image-count { border-bottom: 0; padding: 0; }
 .state-message.log-load-state { padding: 18px 25px; border-top: 1px solid var(--line); font-size: 13px; }
 .history-footnote { color: #57534e; font-size: 12px; margin-top: 17px; }
 .state-message { padding: 42px 22px; color: #57534e; text-align: center; font-size: 14px; }
@@ -385,6 +383,8 @@ dialog::backdrop { background: #1c191755; backdrop-filter: blur(3px); }
 .token-tooltip { position: fixed; top: 0; left: 0; z-index: 60; width: 640px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: 14px 18px; border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: 0 8px 28px #1c191718; }
 .model-log-tooltip { position: fixed; top: 0; left: 0; z-index: 60; width: max-content; max-width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); box-shadow: 0 8px 28px #1c191718; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .token-detail-list { margin: 0; display: grid; grid-template-columns: auto auto minmax(0, 1fr); column-gap: 20px; }
+.token-tooltip.usage-only { width: max-content; }
+.usage-only .token-detail-list { grid-template-columns: auto auto; }
 .token-detail-list > div { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; padding: 5px 0; font-size: 14px; align-items: baseline; }
 .token-detail-list > div:last-child { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
 .token-detail-list dt { color: #57534e; }

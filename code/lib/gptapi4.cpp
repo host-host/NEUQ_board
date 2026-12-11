@@ -135,7 +135,7 @@ void gpt4_asklog(http_para* a) {
         json_mut item=doc.make_object();
         item.insert("model",logs->a[i].model);
         if(!logs->a[i].isauto)item.insert("provider",logs->a[i].provider);
-        item.insert("isimage",logs->a[i].isimage);
+        item.insert("type",logs->a[i].type);
         item.insert("used_tokens",logs->a[i].used_tokens);
         item.insert("input",logs->a[i].input);
         item.insert("output",logs->a[i].output);

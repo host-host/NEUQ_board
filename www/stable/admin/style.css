@@ -55,7 +55,6 @@ th:nth-child(n+6):not(:last-child), td:nth-child(n+6):not(:last-child) { text-al
 .status-label.upstream { background:#fff1f2; color:var(--danger); }
 .token-total { border-bottom:1px dotted #a8a29e; outline:0; cursor:help; }
 .token-total:hover, .token-total:focus { border-color:var(--accent); color:var(--accent); }
-.image-total { border-bottom:0; cursor:default; }
 .error-detail { position:relative; min-width:48px; }
 .error-detail summary { color:var(--accent); cursor:pointer; list-style:none; }
 .error-detail summary::-webkit-details-marker { display:none; }

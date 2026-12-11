@@ -98,14 +98,15 @@ function formatTps(log) {
     return Number((output / total).toFixed(2));
 }
 
-function isImageLog(log) {
-    return log?.isimage === true || Number(log?.isimage) === 1;
+function isPerRequest(log) {
+    return Number(log?.type) === 1;
 }
 
 function chargedUsage(log) {
     if (Object.hasOwn(log, 'useage')) return log.useage;
     const used = Math.max(0, Math.floor(Number(log.used_tokens) || 0));
     const multiply = Math.max(0, Number(log.multiply) || 0);
+    if (isPerRequest(log)) return log.isswitch ? 0 : Math.ceil(multiply);
     return Math.ceil(used * multiply);
 }
 
@@ -208,19 +209,16 @@ function appendUserCell(row, log) {
 }
 
 function appendUsageCell(row, log) {
-    const image = isImageLog(log);
     const used = Math.max(0, Math.floor(Number(log.used_tokens) || 0));
     const cell = document.createElement('td');
     const target = document.createElement('span');
-    target.className = image ? 'token-total image-total' : 'token-total';
-    target.textContent = image ? (used ? `${formatTokens(used)} 次` : '失败') : formatTokens(used);
-    if (!image) {
-        target.tabIndex = 0;
-        target.addEventListener('mouseenter', () => showTokenBreakdown(target, log));
-        target.addEventListener('mouseleave', hideTokenBreakdown);
-        target.addEventListener('focus', () => showTokenBreakdown(target, log));
-        target.addEventListener('blur', hideTokenBreakdown);
-    }
+    target.className = 'token-total';
+    target.textContent = formatTokens(used);
+    target.tabIndex = 0;
+    target.addEventListener('mouseenter', () => showTokenBreakdown(target, log));
+    target.addEventListener('mouseleave', hideTokenBreakdown);
+    target.addEventListener('focus', () => showTokenBreakdown(target, log));
+    target.addEventListener('blur', hideTokenBreakdown);
     cell.appendChild(target);
     row.appendChild(cell);
 }
@@ -266,9 +264,8 @@ function appendRechargeRow(row, log) {
 function renderRows(items) {
     const body = document.getElementById('logBody');
     for (const log of items) {
-        const image = isImageLog(log);
         const row = document.createElement('tr');
-        if (Number(log.isimage) === 3) {
+        if (Number(log.type) === 3) {
             appendRechargeRow(row, log);
             body.appendChild(row);
             continue;
@@ -280,7 +277,7 @@ function renderRows(items) {
         const provider = Number(log.isauto) === 1 ? `auto(${log.provider || '-'})` : log.provider || '-';
         appendTextCell(row, Number(log.isswitch) === 1 ? `${provider}（已切换）` : provider);
         appendUsageCell(row, log);
-        appendTextCell(row, image ? '-' : formatDuration(log.first, true));
+        appendTextCell(row, formatDuration(log.first, true));
         appendTextCell(row, formatDuration(log.total));
         appendTextCell(row, formatTps(log));
         appendTextCell(row, formatTokens(chargedUsage(log)));

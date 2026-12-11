@@ -64,16 +64,16 @@
     function logUnitPrice(log) {
         if (!Number.isFinite(log.multiply)) return NaN;
         // 历史记录和新记录均保存扣费额度；换算为元/次或元/百万 token。
-        return log.multiply * CNY_PER_MILLION_CREDITS / (isImage(log) ? 1000000 : 1);
+        return log.multiply * CNY_PER_MILLION_CREDITS / (isPerRequest(log) ? 1000000 : 1);
     }
     function logPrice(log) {
-        const itemized = Number(log.isimage) === 2;
+        const itemized = Number(log.type) === 2;
         if (itemized ? !Number.isFinite(log.inputm) || !Number.isFinite(log.outputm) : !Number.isFinite(log.multiply)) return '—';
-        return providerPrice({format: itemized ? 'normal' : isImage(log) ? 'per' : 'token',
+        return providerPrice({format: itemized ? 'normal' : isPerRequest(log) ? 'per' : 'token',
             input: itemized ? log.inputm : logUnitPrice(log), output: log.outputm}, true);
     }
-    function isImage(log) { return log?.isimage === true || Number(log?.isimage) === 1; }
-    function isRecharge(log) { return Number(log?.isimage) === 3; }
+    function isPerRequest(log) { return Number(log?.type) === 1; }
+    function isRecharge(log) { return Number(log?.type) === 3; }
     function logCharge(log) {
         if (!Number.isFinite(log.useage)) return '—';
         return isRecharge(log) ? `+${money(creditsToYuan(log.useage))}` : money(creditsToYuan(log.useage));
@@ -1372,7 +1372,6 @@
         const body = $('logRows');
         logs.forEach(log => {
             if (isRecharge(log)) return renderRechargeLog(body, log);
-            const image = isImage(log);
             const row = node('tr');
             const time = node('td');
             const [day, hour] = timeParts(log.time);
@@ -1382,16 +1381,15 @@
             name.title = log.model || '';
             model.append(name, node('span', 'log-provider', ` / ${providerName(log)}`));
             const usage = node('td');
-            const button = node('button', image ? 'token-button image-count' : 'token-button',
-                image ? numeric(log.used_tokens) ? `${tokens(log.used_tokens)} 次` : '失败' : tokens(log.used_tokens));
+            const button = node('button', 'token-button', tokens(log.used_tokens));
             button.type = 'button';
-            button.setAttribute('aria-label', `查看 ${log.model || '请求'} 的${image ? '次数' : 'Token'}与费用明细`);
+            button.setAttribute('aria-label', `查看 ${log.model || '请求'} 的 Token${isPerRequest(log) ? '' : ' 与费用'}明细`);
             button.addEventListener('mouseenter', () => showTokenDetail(button, log));
             button.addEventListener('mouseleave', scheduleHideTokenDetail);
             button.addEventListener('focus', () => showTokenDetail(button, log));
             button.addEventListener('blur', scheduleHideTokenDetail);
             usage.append(button);
-            const first = node('td', '', image ? '—' : duration(log.first, true));
+            const first = node('td', '', duration(log.first, true));
             const total = node('td', '', duration(log.total));
             const info = node('td', 'log-info');
             const message = logInfo(log);
@@ -1435,7 +1433,7 @@
             total += amount;
             formulas[field] = `${expression} x ¥${calculationPriceFormat.format(rate)}/${divisor === 1000000 ? 'M tokens' : '次'} = ${money(amount)}`;
         };
-        if (Number(log.isimage) === 2) {
+        if (Number(log.type) === 2) {
             const input = numeric(log.input), cache = numeric(log.cache), makecache = numeric(log.makecache);
             const expression = `(${tokens(input)} - ${tokens(cache)} - ${tokens(makecache)})`;
             add('input', input < cache + makecache ? `max(${expression}, 0)` : expression,
@@ -1452,7 +1450,7 @@
             }
             if (numeric(log.websearch) > 0) add('websearch', tokens(log.websearch), numeric(log.websearch), log.websearchm, 1);
         } else {
-            add('used_tokens', tokens(log.used_tokens), numeric(log.used_tokens), logUnitPrice(log), isImage(log) ? 1 : 1000000);
+            add('used_tokens', tokens(log.used_tokens), numeric(log.used_tokens), logUnitPrice(log), 1000000);
         }
         return {formulas, total: complete ? total : null};
     }
@@ -1461,29 +1459,33 @@
         tokenTooltipTarget = target;
         target.setAttribute('aria-describedby', 'tokenTooltip');
         $('tokenDetailList').replaceChildren();
-        const itemized = Number(log.isimage) === 2;
+        const perRequest = isPerRequest(log);
+        const itemized = Number(log.type) === 2;
         $('tokenDetailList').classList.toggle('itemized', itemized);
-        const details = isImage(log) ? [['次数', 'used_tokens']] : [['输入', 'input'], ['输出', 'output'],
+        const details = [['输入', 'input'], ['输出', 'output'],
             ['缓存读取', 'cache'], ['缓存创建', 'makecache'], ['实际 Token', 'used_tokens']];
         const hourlyCache = numeric(log.makecache_1h);
-        const splitCache = !isImage(log) && hourlyCache > 0;
+        const splitCache = hourlyCache > 0;
         if (splitCache) {
             details.splice(3, 1, ['缓存创建（普通）', 'makecache'], ['缓存创建（1 小时）', 'makecache_1h']);
         }
         if (numeric(log.websearch) > 0) {
-            details.splice(itemized ? details.length - 1 : details.length, 0, ['联网搜索（次）', 'websearch']);
+            details.splice(itemized || perRequest ? details.length - 1 : details.length, 0, ['联网搜索（次）', 'websearch']);
         }
-        const calculation = logCostDetails(log);
-        const totalAmount = calculation.total === null ? '单价未记录' : money(calculation.total);
+        const calculation = perRequest ? null : logCostDetails(log);
+        const totalAmount = calculation?.total == null ? '单价未记录' : money(calculation.total);
         details.filter(([, field]) => field !== 'makecache' || numeric(log.makecache) > 0).forEach(([label, field]) => {
             const item = node('div');
-            const formula = node('dd', 'token-cost-formula', calculation.formulas[field] || '');
-            if (itemized && field === 'used_tokens') {
-                formula.classList.add('token-cost-summary');
-                formula.append(node('span', '', '计算费用'), node('strong', '', totalAmount));
-            }
             const count = splitCache && field === 'makecache' ? Math.max(0, numeric(log.makecache) - hourlyCache) : log[field];
-            item.append(node('dt', '', label), node('dd', '', tokens(count)), formula);
+            item.append(node('dt', '', label), node('dd', '', tokens(count)));
+            if (calculation) {
+                const formula = node('dd', 'token-cost-formula', calculation.formulas[field] || '');
+                if (itemized && field === 'used_tokens') {
+                    formula.classList.add('token-cost-summary');
+                    formula.append(node('span', '', '计算费用'), node('strong', '', totalAmount));
+                }
+                item.append(formula);
+            }
             $('tokenDetailList').append(item);
         });
         if (itemized && numeric(log.cachereturn_refund) > 0) {
@@ -1494,12 +1496,13 @@
                 node('dd', '', `-${money(creditsToYuan(log.cachereturn_refund))}`), charged);
             $('tokenDetailList').append(refund);
         }
-        if (!itemized) {
+        if (calculation && !itemized) {
             const total = node('div', 'token-cost-total');
             total.append(node('dt', '', '计算费用'), node('dd', '', totalAmount));
             $('tokenDetailList').append(total);
         }
         const tooltip = $('tokenTooltip');
+        tooltip.classList.toggle('usage-only', perRequest);
         tooltip.hidden = false;
         const anchor = target.getBoundingClientRect();
         const bounds = tooltip.getBoundingClientRect();
@@ -1513,9 +1516,9 @@
         if (!state.logs.length) return;
         const rows = [['时间', '模型', 'Provider', '类型', '实际 Token', '输入', '输出', '缓存读取', '缓存创建总量', '其中一小时缓存创建', '联网搜索（次）', '首字(s)', '总耗时(s)', 'TPS', '单价（人民币）', '实际扣费（人民币）', '附加信息']];
         state.logs.forEach(log => rows.push([timeParts(log.time).join(' '), isRecharge(log) ? '卡密充值' : log.model || '', providerName(log),
-            isRecharge(log) ? '充值' : isImage(log) ? '图像' : '文本',
+            ['按总 Token 计费', '按次计费', '分项计费', '充值'][log.type] || '未知',
             numeric(log.used_tokens), numeric(log.input), numeric(log.output), numeric(log.cache), numeric(log.makecache), numeric(log.makecache_1h), numeric(log.websearch),
-            isImage(log) ? '—' : duration(log.first, true), duration(log.total), tps(log), logPrice(log), logCharge(log), logInfo(log)]));
+            duration(log.first, true), duration(log.total), tps(log), logPrice(log), logCharge(log), logInfo(log)]));
         const csv = rows.map(row => row.map(value => {
             let text = String(value);
             // Prevent spreadsheet formulas in server-supplied text, including log info.

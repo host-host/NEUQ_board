@@ -55,7 +55,7 @@ void card_redeem(http_para* a){
     memset(&rl,0,sizeof(rl));
     memcpy(rl.model,"card_redeem",11);
     rl.time=c->usetime;
-    rl.isimage=3;
+    rl.type=3;
     rl.stable=1;
     rl.useage=c->value;
     string masked=key.substr(0,4)+"****"+key.substr(36);

@@ -177,7 +177,7 @@ static void gpt5_log(user_* p,const string& model,const string& provider,gpt6_re
     item->first=b.first_ns;
     item->last=b.last_ns;
     item->end=b.end_ns;
-    // item->isimage;在gpt5_cost中填充
+    // item->type;在gpt5_cost中填充
     item->stable=b.stable;
     // item->info;//gpt4_addlog中填充
     item->costcache=b.costcache;
@@ -343,20 +343,21 @@ double gpt5_cost(gpt6_ret* usage,const cppJSON& price,reslog* rl) {//填充倍�
     string format=price["format"];
     if(format=="per"){
         mul*=price["input"].valuedouble();
-        rl->isimage=1;
+        rl->type=1;
         rl->multiply=mul/0.3*1000000;
-        rl->useage=ceil(rl->multiply*rl->used_tokens);
+        rl->useage=ceil(rl->multiply);
+        if(!rl->used_tokens)rl->useage=0;
         return rl->useage*0.3/1000000;
     }
     if(format=="token"){
         mul*=price["input"].valuedouble();
-        rl->isimage=0;
+        rl->type=0;
         rl->multiply=mul*10/3;
         rl->useage=ceil(rl->multiply*rl->used_tokens);
         return rl->useage*0.3/1000000;
     }
     auto f=[](gpt6_ret* usage,const cppJSON& a,double mu,reslog* rl){
-        rl->isimage=2;
+        rl->type=2;
         double input=usage->input-usage->cache-usage->makecache;
         rl->inputm=a["input"].valuedouble()*mu;
         rl->outputm=a["output"].valuedouble()*mu;
