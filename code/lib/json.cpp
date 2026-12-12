@@ -1,0 +1,67 @@
+#include "json.h"
+
+yyjson_mut_val *json_copy_const(yyjson_mut_doc *mdoc,const yyjson_doc *doc,const yyjson_val *src){
+    if(!mdoc||!src)return 0;
+    if(!doc||!doc->str_pool)return yyjson_val_mut_copy(mdoc,src);
+    const yyjson_val *end=unsafe_yyjson_get_next(src);
+    yyjson_mut_val *root=unsafe_yyjson_mut_val(mdoc,end-src);
+    if(!root)return 0;
+    root->next=0;
+    for(const yyjson_val *node=src;node<end;node++){
+        yyjson_mut_val *copy=root+(node-src);
+        copy->tag=node->tag;
+        copy->uni=node->uni;
+        if(!unsafe_yyjson_is_ctn(node))continue;
+        copy->uni.ptr=0;
+        const yyjson_val *child=node+1;
+        for(size_t left=unsafe_yyjson_get_len(node);left;--left){
+            yyjson_mut_val *entry=root+(child-src);
+            copy->uni.ptr=entry;
+            if(unsafe_yyjson_is_obj(node)){
+                entry->next=entry+1;
+                entry++;
+                child++;
+            }
+            child=unsafe_yyjson_get_next(child);
+            entry->next=left==1?copy+1:root+(child-src);
+        }
+    }
+    return root;
+}
+
+yyjson_mut_val *json_parse_mut(yyjson_mut_doc *mdoc,const char *data,yyjson_read_flag flag){
+    if(!data)return 0;
+    yyjson_doc *parsed=yyjson_read(data,strlen(data),flag);
+    yyjson_mut_val *root=yyjson_val_mut_copy(mdoc,yyjson_doc_get_root(parsed));
+    yyjson_doc_free(parsed);
+    return root;
+}
+
+bool json_const_has(const yyjson_val *val,const char *key){
+    if(yyjson_is_obj(val))return yyjson_obj_get(val,key)!=0;
+    if(!yyjson_is_arr(val))return 0;
+    size_t idx,max;
+    yyjson_val *item;
+    yyjson_arr_foreach(val,idx,max,item)if(yyjson_equals_str(item,key))return 1;
+    return 0;
+}
+
+bool json_mut_has(const yyjson_mut_val *val,const char *key){
+    if(yyjson_mut_is_obj(val))return yyjson_mut_obj_get(val,key)!=0;
+    if(!yyjson_mut_is_arr(val))return 0;
+    size_t idx,max;
+    yyjson_mut_val *item;
+    yyjson_mut_arr_foreach(val,idx,max,item)if(yyjson_mut_equals_str(item,key))return 1;
+    return 0;
+}
+
+yyjson_mut_val *json_mut_replace(yyjson_mut_val *val,yyjson_mut_val *replacement){
+    if(!val||!replacement||replacement==val)return 0;
+    uint64_t tag=val->tag;
+    yyjson_val_uni uni=val->uni;
+    val->tag=replacement->tag;
+    val->uni=replacement->uni;
+    replacement->tag=tag;
+    replacement->uni=uni;
+    return replacement;
+}
