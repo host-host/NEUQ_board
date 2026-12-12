@@ -164,3 +164,9 @@ void http_send(http_para *a,const char* head,const char* content,int n){
     for(int l=0,w;l<m+n&&((w=write(a->cl,con+l,m+n-l))>0);l+=w);
     free(con);
 }
+void http_send_json(http_para *req,const char* head,yyjson_mut_val *value){
+    size_t len=0;
+    char* body=yyjson_mut_val_write(value,YYJSON_WRITE_ALLOW_INVALID_UNICODE|YYJSON_WRITE_INF_AND_NAN_AS_NULL,&len);
+    http_send(req,head,body?body:"null",body?(int)len:4);
+    free(body);
+}

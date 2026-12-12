@@ -192,34 +192,36 @@ static void gpt5_log(user_* p,const string& model,const string& provider,gpt6_re
     gpt4_addlog(p->userid,item,b.info.c_str());
 }
 void gpt5_resolve(http_para* a) {
-    cppJSON re(a->get+a->n);
-    string id=re["response_id"];
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
+    string id=req["response_id"].valuestring();
     if(id.empty())return my_http_error(a,"response_id is required.");
     id="response_id_"+id;
     char c[48];
     mylib_sha256(id.c_str(),id.size(),c);
     char* con_id=(char*)ndb2_got(index_db,c,0);
     if(!con_id)return my_http_error(a,"Response not found.");
-    cppJSON response("{}");
+    json_mut response=doc.make_object();
     response.insert("con_id",con_id);
-    http_send(a,Hok Hjson Hc0,response.stringify_Unformatted().c_str(),0);
+    http_send_json(a,Hok Hjson Hc0,response.val);
 }
 void gpt5_history_list(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
     history*h=(history*)ndb2_got(history_db,p->userid,0);
     if(!h)return http_send(a,Hok Hjson Hc0,"[]",0);
-    cppJSON ans("[]");
+    json_doc doc;
+    json_mut ans=doc.make_array();
     for(int i=h->n>100?h->n-100:0;i<h->n;i++){
         content* con=(content*)ndb2_got(content_db,h->con_id[i],0);
         if(!con||con->deleted)continue;
-        cppJSON item("{}");
+        json_mut item=doc.make_object();
         item.insert("con_id",con->con_id);
         item.insert("name",con->name);
-        item.insert("updatetime",(double)con->updatetime);
-        ans.push_back(std::move(item));
+        item.insert("updatetime",con->updatetime);
+        ans.push_back_nocpy(item);
     }
-    return http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void gpt5_history_get(http_para* a) {
     user_* p=getuser(a->get);
@@ -240,8 +242,9 @@ void gpt5_history_get(http_para* a) {
 void gpt5_history_rename(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
-    cppJSON request(a->get+a->n);
-    string con_id=request["con_id"],title=request["title"];
+    json_doc doc(a->get+a->n,a->m);
+    json_const request=doc;
+    string con_id=request["con_id"].valuestring(),title=request["title"].valuestring();
     if(con_id.empty())return my_http_error(a,"con_id is required.");
     if(title.empty())return my_http_error(a,"title is required.");
     if(title.size()>=sizeof(((content*)0)->name))return my_http_error(a,"title is too long.");
@@ -255,7 +258,9 @@ void gpt5_history_rename(http_para* a) {
 void gpt5_history_delete(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
-    string con_id=cppJSON(a->get+a->n)["con_id"];
+    json_doc doc(a->get+a->n,a->m);
+    json_const request=doc;
+    string con_id=request["con_id"].valuestring();
     if(con_id.empty())return my_http_error(a,"con_id is required.");
     content* con=(content*)ndb2_got(content_db,con_id.c_str(),0);
     if(!con)return my_http_error(a,"conversation not found.");
@@ -276,8 +281,9 @@ void gpt5_history_delete(http_para* a) {
 void gpt5_share(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
-    cppJSON request(a->get+a->n);
-    string con_id=request["con_id"];
+    json_doc doc(a->get+a->n,a->m);
+    json_const request=doc;
+    string con_id=request["con_id"].valuestring();
     if(con_id.empty())return my_http_error(a,"con_id is required.");
     if(!(request["publish"]==true))return my_http_error(a,"publish must be true.");
     content* con=(content*)ndb2_got(content_db,con_id.c_str(),0);

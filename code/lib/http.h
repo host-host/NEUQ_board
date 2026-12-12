@@ -3,6 +3,7 @@
 
 #include<signal.h>
 #include<netinet/in.h>
+#include"yyjson.h"
 #ifdef __cplusplus
 extern "C"{
 #endif
@@ -68,6 +69,7 @@ void http_add(struct http *a,const char*name,http_work fun);
 int http_start(struct http *a,unsigned int addr,int port);
 void http_stop(struct http *a);
 void http_send(http_para *a,const char* head,const char* content,int n);
+void http_send_json(http_para *req,const char* head,yyjson_mut_val *value);
 
 #ifdef __cplusplus
 }

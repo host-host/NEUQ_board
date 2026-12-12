@@ -35,10 +35,11 @@ void gpt4_adduseage(const char* userid,const char* model,long long tokens,long l
 }
 #define ERROR(H,message) http_send(a,H Hjson Hc0,"{\"error\":{\"message\":\"" message "\"}}",0)
 void gpt4_askuseage(http_para* a){
-    cppJSON req(a->get+a->n),ans("{}");
-    std::string apikey=req["apikey"].valuestring();
-    user_* p=getuser_by_apikey(apikey.c_str());
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
+    user_* p=getuser_by_apikey(req["apikey"].valuestring());
     if(!p)return ERROR(H400,"Invalid API key.");
+    json_mut ans=doc.make_object();
     char key[48]={0};
     memcpy(key,p->userid,8);
     long long today=useage_day(time(0));
@@ -47,18 +48,18 @@ void gpt4_askuseage(http_para* a){
         if(ndb2_gotmaxlen(value)<(long long)sizeof(gpt4_uses))continue;
         gpt4_uses uses=*(gpt4_uses*)value;
         if(useage_day(uses.time)!=today)uses.today={};
-        auto json=[](const gpt4_use& use){
-            cppJSON item("{}");
-            item.insert("tokens",(double)use.tokens);
-            item.insert("useage",(double)use.useage);
+        auto json=[&doc](const gpt4_use& use){
+            json_mut item=doc.make_object();
+            item.insert_nocpy("tokens",use.tokens);
+            item.insert_nocpy("useage",use.useage);
             return item;
         };
-        cppJSON item("{}");
-        item.insert("all",json(uses.all));
-        item.insert("today",json(uses.today));
-        ans.insert(key+8,std::move(item));
+        json_mut item=doc.make_object();
+        item.insert_nocpy("all",json(uses.all));
+        item.insert_nocpy("today",json(uses.today));
+        ans.insert_nocpy(doc.make(key+8),item);
     }
-    http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void gpt4_addstable(const char* a,bool stable,gpt6_ret* b,double o_cost,double cost,long long sell){
     stablelog* c=(stablelog*)ndb2_got(stable_db,a,sizeof(stablelog));

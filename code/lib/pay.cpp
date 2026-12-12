@@ -1,5 +1,5 @@
 #include "pay.h"
-#include "cppJSON.h"
+#include "json.h"
 #include "gptapi5.h"
 #include "mylib.h"
 #include "ndb2.h"
@@ -22,11 +22,12 @@ void card_init(){
 void admin_card_create(http_para* a){
     user_* p=getuser(a->get);
     if(!p||!(p->admin&2))return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"Permission denied.\"}}",0);
-    cppJSON req(a->get+a->n);
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
     int amount=req["amount"].valuedouble();
     long long value=req["value"].valuedouble();
     if(amount>1000||value<0)return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"amount or value error.\"}}",0);
-    cppJSON ans("[]");
+    json_mut ans=doc.make_array();
     for(int i=1;i<=amount;i++){
         char key[41]={0};
         card_* c;
@@ -38,12 +39,13 @@ void admin_card_create(http_para* a){
         c->state=1;
         ans.push_back(key);
     }
-    http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void card_redeem(http_para* a){
     user_* p=getuser(a->get);
     if(!p)return http_send(a,H401 Hjson Hc0,"{\"error\":{\"message\":\"Please log in first.\"}}",0);
-    cppJSON req(a->get+a->n);
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
     string key=req["card"].valuestring();
     card_* c=(card_*)ndb2_got(card_db,key.c_str(),0);
     if(!c||c->state==0)return http_send(a,H404 Hjson Hc0,"{\"error\":{\"message\":\"卡密不存在\"}}",0);

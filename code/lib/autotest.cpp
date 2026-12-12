@@ -1,5 +1,6 @@
 #include "autotest.h"
 #include "cppJSON.h"
+#include "json.h"
 #include "gptapi6.h"
 #include "mylib.h"
 #include "ndb2.h"
@@ -143,17 +144,19 @@ void autotest_set(http_para* a){//{"model":"","provider":"","blocked":bool,"vtim
     user_* p=getuser(a->get);
     if(!p)return DENY(H401,"Please log in first.");
     if(!(p->admin&2))return DENY(H403,"Permission denied.");
-    cppJSON req(a->get+a->n);
-    string model=req["model"],provider=req["provider"];
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
+    string model=req["model"].valuestring(),provider=req["provider"].valuestring();
     if(model.empty()||provider.empty())return DENY(H400,"Bad request.");
     if(req["blocked"].IsBool()){
         autotest_item* ch=got(model,provider,"",1);
         if(ch)ch->blocked=req["blocked"]==true;
     }
-    for(cppJSON v:req["vtime"]){
-        if(!v.IsNumber()||!(v.valuedouble()>=0))continue;
-        autotest_item* it=got(model,provider,v.namestring(),1);
-        if(it)it->vtime=v.valuedouble();
+    for(json_obj_iter entry(req["vtime"]);entry.next();){
+        json_const value=entry.value();
+        if(!value.IsNumber()||!(value.valuedouble()>=0))continue;
+        autotest_item* it=got(model,provider,entry.key().valuestring(),1);
+        if(it)it->vtime=value.valuedouble();
     }
     http_send(a,Hok Hjson Hc0,"{\"ok\":true}",0);
 }

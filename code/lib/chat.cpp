@@ -7,7 +7,8 @@
 #include"user.h"
 #include"chat.h"
 #include"ndb2.h"
-#include"cppJSON.h"
+#include"json.h"
+#include<string>
 using std::string;
 #define ERROR(H,message) http_send(a,H Hjson Hc0,"{\"error\":{\"message\":\"" message "\"}}",0)
 ndb2 chatdb;
@@ -29,32 +30,35 @@ static bool chat_id_ok(const string& id){
     return true;
 }
 void chat_list(http_para* a){
-    cppJSON req(a->get+a->n);
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
     string id=req["id"].valuestring();
     chat* nd=(chat*)ndb2_got(chatdb,id.c_str(),0);
     if(!nd||!chat_id_ok(id))return http_send(a,Hok Hc0 Hjson,"[]",2);
-    cppJSON ans("[]");
+    json_mut ans=doc.make_array();
     for(int s=0;s<50&&strcmp(nd->next,"1");s+=(nd->deep==0)){
-        cppJSON item("{}");
+        json_mut item=doc.make_object();
         item.insert("id",nd->next);
         if(!(nd=(chat*)ndb2_got(chatdb,nd->next,0)))break;
-        item.insert("date",(double)nd->time);
-        item.insert("px",(double)nd->deep);
+        item.insert("date",nd->time);
+        item.insert("px",nd->deep);
         item.insert("name",nd->name);
         item.insert("title",nd->content);
         if(nd->content[strlen(nd->content)+1]=='\0')item.insert("empty",true);
-        ans.push_back(std::move(item));
+        ans.push_back_nocpy(item);
     }
-    http_send(a,Hok Hc0 Hjson,ans.stringify_Unformatted().c_str(),0);
+    http_send_json(a,Hok Hc0 Hjson,ans.val);
 }
 void chat_content(http_para* a){
-    cppJSON req(a->get+a->n);
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
     string id=req["id"].valuestring();
     chat* nd=(chat*)ndb2_got(chatdb,id.c_str(),0);
     if(!nd||!chat_id_ok(id))return http_send(a,Hok Hc0 Hjson,"{\"status\":\"error\",\"content\":\"未找到内容\"}",0);
-    cppJSON ans("{\"status\":\"ok\"}");
+    json_mut ans=doc.make_object();
+    ans.insert_nocpy("status","ok");
     ans.insert("content",nd->content+strlen(nd->content)+1);
-    http_send(a,Hok Hc0 Hjson,ans.stringify_Unformatted().c_str(),0);
+    http_send_json(a,Hok Hc0 Hjson,ans.val);
 }
 static void chat_add(chat*x,chat*y,chat*addx,const char*idx,chat*addy,const char*idy){
     memcpy(addx->prev,y->prev,16);
@@ -65,7 +69,8 @@ static void chat_add(chat*x,chat*y,chat*addx,const char*idx,chat*addy,const char
 void chat_send(http_para* a){
     user_* puser=getuser(a->get);
     if(!puser)return http_send(a,Hok Hc0 Hjson,"{\"status\":\"error\",\"message\":\"Please log in first.\"}",0);
-    cppJSON req(a->get+a->n);
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
     if(!req)return http_send(a,Hok Hc0 Hjson,"{\"status\":\"error\",\"message\":\"Bad JSON format.\"}",0);
     string title=req["title"].valuestring(),content=req["content"].valuestring(),pid=req["parentId"].valuestring();
     if(!chat_id_ok(pid))return ERROR(H400,"这是个服务器曾经的bug");

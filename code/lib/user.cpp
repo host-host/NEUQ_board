@@ -4,7 +4,7 @@
 #include"user.h"
 #include"ndb2.h"
 #include"mylib.h"
-#include"cppJSON.h"
+#include"json.h"
 #define USER_TOHOME "<script>window.location.href='/';</script>"
 #define ll long long
 #include"check48.h"
@@ -198,8 +198,8 @@ void uploads_file(http_para* ssl) {
     http_send(ssl, Hok Hc0 Hjson, res.c_str(), 0);
 }
 void download_file(http_para* ssl) {
-    char* json_str = ssl->get + ssl->n;
-    cppJSON json(json_str);
+    json_doc doc(ssl->get+ssl->n,ssl->m);
+    json_const json=doc;
     if(!json.has("file_id"))return http_send(ssl, Hok Hc0 Hjson, "{\"error\":\"Invalid_Request\"}", 0);
     std::string file_id = json["file_id"].valuestring();
     if (file_id.empty() || file_id.length() > 64) {

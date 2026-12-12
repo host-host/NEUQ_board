@@ -185,6 +185,18 @@ struct json_mut {
         yyjson_mut_val *value=f->make_nocpy(src).val;
         return yyjson_mut_obj_add(val,name,value);
     }
+    template<class Key,class T>
+    yyjson_inline bool put(const Key& key,const T& src) {
+        yyjson_mut_val *name=f->make(key).val;
+        yyjson_mut_val *value=f->make(src).val;
+        return value&&yyjson_mut_obj_put(val,name,value);
+    }
+    template<class Key,class T>
+    yyjson_inline bool put_nocpy(const Key& key,const T& src) {
+        yyjson_mut_val *name=f->make_nocpy(key).val;
+        yyjson_mut_val *value=f->make_nocpy(src).val;
+        return value&&yyjson_mut_obj_put(val,name,value);
+    }
     template<class T>
     yyjson_inline bool push_back(const T& src) {
         return yyjson_mut_arr_append(val,f->make(src).val);

@@ -1,5 +1,6 @@
 #include "admin.h"
 #include "cppJSON.h"
+#include "json.h"
 #include "gptapi5.h"
 #include "mylib.h"
 #include "user.h"
@@ -189,7 +190,8 @@ void admin_add_token(http_para* a){
     user_* admin=getuser(a->get);
     if(!admin)return http_send(a,H401 Hjson Hc0,"{\"error\":{\"message\":\"Please log in first.\"}}",0);
     if(!(admin->admin&2))return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"Permission denied.\"}}",0);
-    cppJSON req(a->get+a->n);
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
     string userid=req["userid"].valuestring(),mode=req["mode"].valuestring();
     double amount=req["amount"].valuedouble();
     if(userid.size()!=8)return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Invalid user ID.\"}}",0);
@@ -200,11 +202,11 @@ void admin_add_token(http_para* a){
     user_* target=getuser_by_id(userid.c_str());
     if(!target)return http_send(a,H404 Hjson Hc0,"{\"error\":{\"message\":\"User not found.\"}}",0);
     ADD(&target->token_limit,add_value);
-    cppJSON ans("{}");
-    ans.insert("userid",userid);
+    json_mut ans=doc.make_object();
+    ans.insert("userid",userid.c_str());
     ans.insert("user",target->name);
-    ans.insert("added",(double)add_value);
-    ans.insert("token_limit",(double)target->token_limit);
-    ans.insert("token_used",(double)target->token_used);
-    http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    ans.insert("added",add_value);
+    ans.insert("token_limit",target->token_limit);
+    ans.insert("token_used",target->token_used);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
