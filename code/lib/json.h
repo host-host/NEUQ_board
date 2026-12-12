@@ -296,31 +296,27 @@ struct json_obj_iter;
 template<>
 struct json_obj_iter<json_mut> {
     json_doc *f;
-    size_t i;
-    size_t n;
-    yyjson_mut_val *k;
-    explicit json_obj_iter(const json_mut& a){
-        f=a.f;
-        i=0;
-        n=yyjson_mut_obj_size(a.val);
-        k=n?(yyjson_mut_val *)(a.val)->uni.ptr:0;
-    }
+    yyjson_mut_obj_iter iter;
+    explicit json_obj_iter(const json_mut& obj):f(obj.f),iter(yyjson_mut_obj_iter_with(obj.val)){}
     yyjson_inline bool next() {
-        if(++i>n)return 0;
-        k=k->next->next;
-        return 1;
+        if(yyjson_mut_obj_iter_next(&iter))return 1;
+        iter.pre=0;
+        return 0;
     }
     yyjson_inline size_t idx() const {
-        return i-1;
+        return iter.pre?iter.idx-1:iter.idx;
     }
     yyjson_inline size_t max() const {
-        return n;
+        return iter.max;
     }
     yyjson_inline json_mut value() const {
-        return {k->next,f};
+        return {iter.pre?iter.cur->next:0,f};
     }
     yyjson_inline json_mut key() const {
-        return {k,f};
+        return {iter.pre?iter.cur:0,f};
+    }
+    yyjson_inline json_mut erase() {
+        return {yyjson_mut_obj_iter_remove(&iter),f};
     }
 };
 explicit json_obj_iter(const json_mut&) -> json_obj_iter<json_mut>;
@@ -361,28 +357,24 @@ struct json_arr_iter;
 template<>
 struct json_arr_iter<json_mut> {
     json_doc *f;
-    size_t i;
-    size_t n;
-    yyjson_mut_val *v;
-    explicit json_arr_iter(const json_mut& a){
-        f=a.f;
-        i=0;
-        n=yyjson_mut_arr_size(a.val);
-        v=yyjson_mut_arr_get_first(a.val);
-    }
+    yyjson_mut_arr_iter iter;
+    explicit json_arr_iter(const json_mut& arr):f(arr.f),iter(yyjson_mut_arr_iter_with(arr.val)){}
     yyjson_inline bool next() {
-        if(++i>n)return 0;
-        if(i>1)v=v->next;
-        return 1;
+        if(yyjson_mut_arr_iter_next(&iter))return 1;
+        iter.pre=0;
+        return 0;
     }
     yyjson_inline size_t idx() const {
-        return i-1;
+        return iter.pre?iter.idx-1:iter.idx;
     }
     yyjson_inline size_t max() const {
-        return n;
+        return iter.max;
     }
     yyjson_inline json_mut value() const {
-        return {v,f};
+        return {iter.pre?iter.cur:0,f};
+    }
+    yyjson_inline json_mut erase() {
+        return {yyjson_mut_arr_iter_remove(&iter),f};
     }
 };
 explicit json_arr_iter(const json_mut&) -> json_arr_iter<json_mut>;
