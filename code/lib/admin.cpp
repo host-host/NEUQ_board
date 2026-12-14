@@ -1,5 +1,4 @@
 #include "admin.h"
-#include "cppJSON.h"
 #include "json.h"
 #include "gptapi5.h"
 #include "mylib.h"
@@ -19,40 +18,43 @@ void admin_stable_stats(http_para* a){
     user_* p=getuser(a->get);
     if(!p)return http_send(a,H401 Hjson Hc0,"{\"error\":{\"message\":\"Please log in first.\"}}",0);
     if(!(p->admin&2))return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"Permission denied.\"}}",0);
-    cppJSON req(a->get+a->n),ans("{}");
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc;
     if(!req.IsArray()||req.size()>200)
         return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Bad request.\"}}",0);
-    for(cppJSON key:req){
-        string name=key.valuestring();
-        if(!key.IsString()||name.empty()||name.size()>47||name.find('\0')!=string::npos)
+    for(json_arr_iter entry(req);entry.next();){
+        json_const key=entry.value();
+        size_t len=yyjson_get_len(key.val);
+        if(!key.IsString()||!len||len>47||strlen(key.valuestring())!=len)
             return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Invalid statistics key.\"}}",0);
     }
-    for(cppJSON key:req){
-        string name=key.valuestring();
+    json_mut ans=doc.make_object();
+    for(json_arr_iter entry(req);entry.next();){
+        const char* name=entry.value().valuestring();
         stablelog snapshot{};
-        stablelog* stored=(stablelog*)ndb2_got(stable_db,name.c_str(),0);
+        stablelog* stored=(stablelog*)ndb2_got(stable_db,name,0);
         if(stored){
             if(ndb2_gotmaxlen(stored)<(long long)sizeof(stablelog))
-                stored=(stablelog*)ndb2_got(stable_db,name.c_str(),sizeof(stablelog));
+                stored=(stablelog*)ndb2_got(stable_db,name,sizeof(stablelog));
             if(!stored)return http_send(a,H500 Hjson Hc0,"{\"error\":{\"message\":\"Cannot read statistics.\"}}",0);
             LOCK(&stored->lock);
             snapshot=*stored;
             UNLOCK(stored->lock);
         }
-        cppJSON stats("{}");
-        stats.insert("s",(double)snapshot.s);
-        stats.insert("input",(double)snapshot.input);
-        stats.insert("output",(double)snapshot.output);
-        stats.insert("cache",(double)snapshot.cache);
-        stats.insert("makecache",(double)snapshot.makecache);
-        stats.insert("tokens",(double)snapshot.tokens);
-        stats.insert("allwebsearch",(double)snapshot.allwebsearch);
-        stats.insert("o_cost",snapshot.o_cost);
-        stats.insert("cost",snapshot.cost);
-        stats.insert("sell",(double)snapshot.sell);
-        ans.insert(name.c_str(),std::move(stats));
+        json_mut stats=doc.make_object();
+        stats.insert_nocpy("s",snapshot.s);
+        stats.insert_nocpy("input",snapshot.input);
+        stats.insert_nocpy("output",snapshot.output);
+        stats.insert_nocpy("cache",snapshot.cache);
+        stats.insert_nocpy("makecache",snapshot.makecache);
+        stats.insert_nocpy("tokens",snapshot.tokens);
+        stats.insert_nocpy("allwebsearch",snapshot.allwebsearch);
+        stats.insert_nocpy("o_cost",snapshot.o_cost);
+        stats.insert_nocpy("cost",snapshot.cost);
+        stats.insert_nocpy("sell",snapshot.sell);
+        ans.put_nocpy(name,stats);
     }
-    http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 
 struct admin_log_cursor{
@@ -83,37 +85,37 @@ static bool admin_contains_ignore_case(string_view value,const string& query){
 static bool admin_user_matches(const string& userid,const string& username,const string& query){
     return admin_contains_ignore_case(userid,query)||admin_contains_ignore_case(username,query);
 }
-static cppJSON admin_log_json(const admin_log_cursor& cursor){
+static json_mut admin_log_json(json_doc& doc,const admin_log_cursor& cursor){
     const reslog& log=cursor.logs->a[cursor.index];
-    cppJSON item("{}");
-    item.insert("userid",cursor.userid);
-    item.insert("user",cursor.username);
+    json_mut item=doc.make_object();
+    item.insert("userid",cursor.userid.c_str());
+    item.insert("user",cursor.username.c_str());
     item.insert("model",log.model);
     item.insert("provider",log.provider);
-    item.insert("isauto",log.isauto==1);
-    item.insert("type",(double)log.type);
-    item.insert("used_tokens",(double)log.used_tokens);
-    item.insert("input",(double)log.input);
-    item.insert("output",(double)log.output);
-    item.insert("cache",(double)log.cache);
-    item.insert("makecache",(double)log.makecache);
-    item.insert("makecache_1h",(double)log.makecache_1h);
-    item.insert("cachereturn",(double)log.cachereturn);
-    item.insert("costcache",(double)log.costcache);
-    item.insert("costmakecache",(double)log.costmakecache);
-    item.insert("costmakecache_1h",(double)log.costmakecache_1h);
-    item.insert("websearch",(double)log.websearch);
+    item.insert_nocpy("isauto",log.isauto==1);
+    item.insert_nocpy("type",log.type);
+    item.insert_nocpy("used_tokens",log.used_tokens);
+    item.insert_nocpy("input",log.input);
+    item.insert_nocpy("output",log.output);
+    item.insert_nocpy("cache",log.cache);
+    item.insert_nocpy("makecache",log.makecache);
+    item.insert_nocpy("makecache_1h",log.makecache_1h);
+    item.insert_nocpy("cachereturn",log.cachereturn);
+    item.insert_nocpy("costcache",log.costcache);
+    item.insert_nocpy("costmakecache",log.costmakecache);
+    item.insert_nocpy("costmakecache_1h",log.costmakecache_1h);
+    item.insert_nocpy("websearch",log.websearch);
     long long first=log.start>0?log.first-log.start:-1;
-    if(first>=0)item.insert("first",first/1000000000.0);
-    else item.insert("first",(const char*)0);
-    item.insert("total",(log.end-log.start)/1000000000.0);
-    item.insert("multiply",log.multiply);
-    item.insert("isswitch",log.isswitch==1);
-    item.insert("useage",(double)log.useage);
-    item.insert("cost",log.cost);
-    item.insert("time",(double)log.time);
-    item.insert("time_first_ns",(double)log.start);
-    item.insert("stable",(double)log.stable);
+    if(first>=0)item.insert_nocpy("first",first/1000000000.0);
+    else item.insert_nocpy("first",doc.make_null());
+    item.insert_nocpy("total",(log.end-log.start)/1000000000.0);
+    item.insert_nocpy("multiply",log.multiply);
+    item.insert_nocpy("isswitch",log.isswitch==1);
+    item.insert_nocpy("useage",log.useage);
+    item.insert_nocpy("cost",log.cost);
+    item.insert_nocpy("time",log.time);
+    item.insert_nocpy("time_first_ns",log.start);
+    item.insert_nocpy("stable",log.stable);
     static const char* const finish_reasons[]={nullptr,"stop","length","tool_calls","content_filter","other"};
     if(log.finish_reason&&log.finish_reason<sizeof(finish_reasons)/sizeof(*finish_reasons))item.insert("finish_reason",finish_reasons[log.finish_reason]);
     const char* info=log.info[0]?(const char*)ndb2_got(loginfo_db,log.info,0):0;
@@ -124,19 +126,21 @@ void admin_log_list(http_para* a){
     user_* p=getuser(a->get);
     if(!p)return http_send(a,H401 Hjson Hc0,"{\"error\":{\"message\":\"Please log in first.\"}}",0);
     if(!(p->admin&2))return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"Permission denied.\"}}",0);
-    cppJSON req(a->get+a->n),ans(R"({"end":{},"item":[]})");
-    cppJSON start=req["start"],end=ans["end"],items=ans["item"];
+    json_doc doc(a->get+a->n,a->m);
+    json_const req=doc,start=req["start"];
+    json_mut end=doc.make_object(),items=doc.make_array();
     double requested_limit=req["limit"].valuedouble();
     int limit=requested_limit>=1?(requested_limit>500?500:(int)requested_limit):100;
     long long from=req["from"].valuedouble(),to=req["to"].valuedouble();
     string user_query=req["user"].valuestring();
-    cppJSON model=req["model"],excluded=req["exclude_users"];
+    json_const model=req["model"],excluded=req["exclude_users"];
     string model_query=model.valuestring();
     if(from<0||to<0||(from&&to&&from>to)||user_query.size()>64||
        (model&&(!model.IsString()||model_query.size()>64))||(excluded&&!excluded.IsArray()))
         return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Bad request.\"}}",0);
     unordered_set<string> excluded_users;
-    for(cppJSON entry:excluded){
+    for(json_arr_iter iter(excluded);iter.next();){
+        json_const entry=iter.value();
         string name=entry.valuestring();
         if(!entry.IsString()||name.empty()||name.size()>=sizeof(user_::name))
             return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Invalid excluded username.\"}}",0);
@@ -169,22 +173,24 @@ void admin_log_list(http_para* a){
         if(index>=n)index=n-1;
         index=matching_index(value,index);
         if(index<0)continue;
-        end.insert(key,(double)index);
+        end.insert(key,index);
         logs.push({value,index,std::move(userid),std::move(username)});
     }
     for(int count=0;count<limit&&!logs.empty();count++){
         admin_log_cursor current=logs.top();
         logs.pop();
-        items.push_back(admin_log_json(current));
+        items.push_back_nocpy(admin_log_json(doc,current));
         current.index=matching_index(current.logs,current.index-1);
         if(current.index>=0){
-            end.insert(current.userid.c_str(),(double)current.index);
+            end.put(current.userid.c_str(),current.index);
             logs.push(std::move(current));
         }else end.erase(current.userid.c_str());
     }
-    if(logs.empty())ans["end"]=-1.0;
-    ans.insert("active",(double)a->f->active);
-    http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    json_mut ans=doc.make_object();
+    ans.insert_nocpy("end",logs.empty()?doc.make(-1):end);
+    ans.insert_nocpy("item",items);
+    ans.insert_nocpy("active",a->f->active);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void admin_add_token(http_para* a){
     user_* admin=getuser(a->get);

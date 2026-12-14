@@ -112,33 +112,36 @@ void autotest_get(http_para* a){//{"model":""} -> {"question":[],"state":{provid
     user_* p=getuser(a->get);
     if(!p)return DENY(H401,"Please log in first.");
     if(!(p->admin&2))return DENY(H403,"Permission denied.");
-    cppJSON config=cppJSON::from_file(CONFIG),qs=cppJSON::from_file(QUESTION);
-    cppJSON ans("{}"),names("[]"),state("{}"),record("[]");
-    string model=cppJSON(a->get+a->n)["model"];
-    for(cppJSON q:qs)names.push_back(q.namestring());
-    for(cppJSON pv:config["model"][model]["all"]){
-        string provider=pv;
-        cppJSON s("{}"),vt("{}");
-        s.insert("blocked",autotest_blocked(model.c_str(),provider.c_str()));
-        for(cppJSON q:qs){
-            autotest_item* it=got(model,provider,q.namestring(),0);
-            vt.insert(q.namestring().c_str(),it?it->vtime:0.0);
+    json_doc doc(a->get+a->n,a->m),config_doc(CONFIG),question_doc(QUESTION);
+    json_const req=doc,config=config_doc,qs=question_doc;
+    json_mut ans=doc.make_object(),names=doc.make_array(),state=doc.make_object(),record=doc.make_array();
+    string model=req["model"].valuestring();
+    for(json_obj_iter question(qs);question.next();)names.push_back_nocpy(question.key().valuestring());
+    for(json_arr_iter entry(config["model"][model.c_str()]["all"]);entry.next();){
+        const char* provider=entry.value().valuestring();
+        json_mut status=doc.make_object(),vt=doc.make_object();
+        status.insert_nocpy("blocked",autotest_blocked(model.c_str(),provider));
+        for(json_obj_iter question(qs);question.next();){
+            const char* name=question.key().valuestring();
+            autotest_item* it=got(model,provider,name,0);
+            vt.put_nocpy(name,it?it->vtime:0.0);
         }
-        s.insert("vtime",std::move(vt));
-        state.insert(provider.c_str(),std::move(s));
+        status.insert_nocpy("vtime",vt);
+        state.put_nocpy(provider,status);
     }
     time_t now=time(0);
     for(int d=3;d>=0;d--){//最近3天
         ifstream fin(dayfile(now-d*86400));
         for(string line;getline(fin,line);){
-            cppJSON rec(line.c_str());
-            if(rec["model"]==model&&rec["time"].valuedouble()>=now-72*3600)record.push_back(std::move(rec));
+            json_doc line_doc(line.data(),line.size());
+            json_const rec=line_doc;
+            if(rec["model"]==model.c_str()&&rec["time"].valuedouble()>=now-72*3600)record.push_back(rec);
         }
     }
-    ans.insert("question",std::move(names));
-    ans.insert("state",std::move(state));
-    ans.insert("record",std::move(record));
-    http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    ans.insert_nocpy("question",names);
+    ans.insert_nocpy("state",state);
+    ans.insert_nocpy("record",record);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void autotest_set(http_para* a){//{"model":"","provider":"","blocked":bool,"vtime":{question:小时}}，blocked和vtime均可省略
     user_* p=getuser(a->get);

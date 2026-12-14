@@ -30,6 +30,8 @@ struct json_doc {
     }
     json_doc(const json_doc&)=delete;
     json_doc& operator=(const json_doc&)=delete;
+    yyjson_inline json_const operator[](const char *key) const;
+    yyjson_inline json_const operator[](size_t id) const;
     yyjson_inline json_mut clone() const;
     yyjson_inline json_mut clone(json_doc& dst) const;
     yyjson_inline json_mut parse(const char *data,yyjson_read_flag flag=READFLAG);
@@ -419,6 +421,12 @@ struct json_arr_iter<json_const> {
 };
 explicit json_arr_iter(const json_const&) -> json_arr_iter<json_const>;
 
+yyjson_inline json_const json_doc::operator[](const char *key) const {
+    return {yyjson_obj_get(yyjson_doc_get_root(doc),key),(json_doc*)(this)};
+}
+yyjson_inline json_const json_doc::operator[](size_t id) const {
+    return {yyjson_arr_get(yyjson_doc_get_root(doc),id),(json_doc*)(this)};
+}
 yyjson_inline json_mut json_doc::clone(json_doc& dst) const {
     return dst.make(*this);
 }

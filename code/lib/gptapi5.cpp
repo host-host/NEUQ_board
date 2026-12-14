@@ -225,19 +225,18 @@ void gpt5_history_list(http_para* a) {
 }
 void gpt5_history_get(http_para* a) {
     user_* p=getuser(a->get);
-    string con_id=cppJSON(a->get+a->n)["con_id"];
-    if(con_id.empty())return my_http_error(a,"con_id is required.");
-    content* con=(content*)ndb2_got(content_db,con_id.c_str(),0);
+    json_doc doc(a->get+a->n,a->m);
+    content* con=(content*)ndb2_got(content_db,doc["con_id"].valuestring(),0);
     if(!con)return my_http_error(a,"conversation not found.");
     if(!con->publish&&(!p||strcmp(con->ownerid,p->userid)!=0))return my_http_error(a,"Permission denied.");
-    cppJSON ans("{}");
+    json_mut ans=doc.make_object();
     ans.insert("ownername",con->ownername);
     ans.insert("isusing",con->isusing);
     ans.insert("name",con->name);
     ans.insert("format",con->format);
     ans.insert("con_id",con->con_id);
-    ans.insert("content",cppJSON(con->content));
-    return http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    ans.insert_nocpy("content",doc.parse(con->content));
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void gpt5_history_rename(http_para* a) {
     user_* p=getuser(a->get);
@@ -680,17 +679,18 @@ void gpt5_models(http_para* a) {
     if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
     bool official=!memcmp(p->apikey2,key.c_str()+3,28);
     if(!official&&memcmp(p->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    cppJSON config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
+    json_doc config_doc(CONFIG),provider_doc(PROVIDER_CONFIG);
+    json_const config=config_doc,providers=provider_doc;
     if(!config)return http_send(a,H500 Hjson Hc0,"{\"error\":{\"message\":\"can not read gpt4.json.\"}}",0);
     if(!providers.IsObject())return ERROR(H500,"can not read gpt2.json.");
-    config.insert("provider",std::move(providers));
-    cppJSON data("[]"); 
-    for(cppJSON model:config["model"]) {
+    json_mut data=config_doc.make_array();
+    for(json_obj_iter entry(config["model"]);entry.next();) {
+        json_const model=entry.value();
         bool available=false;
-        string of=model["of"];
-        for(cppJSON provider:model["provider"]) {
-            string name=provider;
-            cppJSON conf=config["provider"][name.c_str()];
+        string of=model["of"].valuestring();
+        for(json_arr_iter provider(model["provider"]);provider.next();) {
+            const char* name=provider.value().valuestring();
+            json_const conf=providers[name];
             if(official&&(name!=of||of.empty()||of=="auto"||!conf.IsObject()))continue;
             if(conf&&(p->admin||conf["public"]==true)) {
                 available=true;
@@ -698,17 +698,17 @@ void gpt5_models(http_para* a) {
             }
         }
         if(!available)continue;
-        cppJSON item("{}");
-        item.insert("id",model.a->string);
-        item.insert("object","model");
-        item.insert("created",0.0);
-        item.insert("owned_by","neuqboard");
-        data.push_back(std::move(item));
+        json_mut item=config_doc.make_object();
+        item.insert_nocpy("id",entry.key().valuestring());
+        item.insert_nocpy("object","model");
+        item.insert_nocpy("created",0);
+        item.insert_nocpy("owned_by","neuqboard");
+        data.push_back_nocpy(item);
     }
-    cppJSON response("{}");
-    response.insert("object","list");
-    response.insert("data",std::move(data));
-    http_send(a,Hok Hjson Hc0,response.stringify_Unformatted().c_str(),0);
+    json_mut response=config_doc.make_object();
+    response.insert_nocpy("object","list");
+    response.insert_nocpy("data",data);
+    http_send_json(a,Hok Hjson Hc0,response.val);
 }
 void gpt5_model_list(http_para* a) {
     user_* p=getuser(a->get);
