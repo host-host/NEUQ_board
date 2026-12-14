@@ -55,7 +55,7 @@ function formatCost(value) {
 }
 
 function calculateProfit(log) {
-    const usage = chargedUsage(log);
+    const usage = log.useage;
     if (!isNonnegativeAmount(usage) || !isNonnegativeAmount(log.cost)) return NaN;
     return usage / 1000000 * CNY_PER_MILLION_CREDITS - log.cost;
 }
@@ -96,18 +96,6 @@ function formatTps(log) {
     const total = Number(log.total);
     if (!Number.isFinite(total) || total <= 0 || total > 1e6 || output <= 0) return '-';
     return Number((output / total).toFixed(2));
-}
-
-function isPerRequest(log) {
-    return Number(log?.type) === 1;
-}
-
-function chargedUsage(log) {
-    if (Object.hasOwn(log, 'useage')) return log.useage;
-    const used = Math.max(0, Math.floor(Number(log.used_tokens) || 0));
-    const multiply = Math.max(0, Number(log.multiply) || 0);
-    if (isPerRequest(log)) return log.isswitch ? 0 : Math.ceil(multiply);
-    return Math.ceil(used * multiply);
 }
 
 function hideTokenBreakdown() {
@@ -255,7 +243,7 @@ function appendRechargeRow(row, log) {
     appendTextCell(row, '-');
     appendTextCell(row, '-');
     appendTextCell(row, '-');
-    appendTextCell(row, '+' + formatTokens(chargedUsage(log)));
+    appendTextCell(row, '+' + formatTokens(log.useage));
     appendTextCell(row, '-');
     appendTextCell(row, '-');
     appendInfoCell(row, log.info);
@@ -280,7 +268,7 @@ function renderRows(items) {
         appendTextCell(row, formatDuration(log.first, true));
         appendTextCell(row, formatDuration(log.total));
         appendTextCell(row, formatTps(log));
-        appendTextCell(row, formatTokens(chargedUsage(log)));
+        appendTextCell(row, formatTokens(log.useage));
         const profit = calculateProfit(log);
         appendTextCell(row, formatCost(log.cost));
         appendTextCell(row, formatProfit(profit));
@@ -450,8 +438,8 @@ async function loadLogs(append = false) {
         catch (_) { throw new Error(text || '无法读取服务器响应'); }
         const message = data?.error?.message || '';
         if (!response.ok || message) {
-            if (response.status === 401 || /log in/i.test(message)) return showState(loginState);
-            if (response.status === 403 || /permission/i.test(message)) return showState(permissionState);
+            if (response.status === 401) return showState(loginState);
+            if (response.status === 403) return showState(permissionState);
             throw new Error(message || `请求失败（HTTP ${response.status}）`);
         }
         logStart = data.end;

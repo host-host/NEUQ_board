@@ -147,7 +147,6 @@ void gpt4_asklog(http_para* a) {
         item.insert("websearch",logs->a[i].websearch);
         long long first=logs->a[i].start>0?logs->a[i].first-logs->a[i].start:-1;
         if(first>=0)item.insert("first",first/1000000000.0);
-        else item.insert("first",doc.make_null());
         item.insert("total",(logs->a[i].end-logs->a[i].start)/1000000000.0);
         item.insert("multiply",logs->a[i].multiply);
         item.insert("inputm",logs->a[i].inputm);
@@ -161,7 +160,7 @@ void gpt4_asklog(http_para* a) {
         item.insert("time",logs->a[i].time);
         item.insert("isauto",logs->a[i].isauto);
         const char* info=logs->a[i].info[0]?(const char*)ndb2_got(loginfo_db,logs->a[i].info,0):0;
-        item.insert("info",info?info:"");
+        if(info&&*info)item.insert("info",info);
         items.push_back_nocpy(item);
     }
     json_mut ans=doc.make_object();

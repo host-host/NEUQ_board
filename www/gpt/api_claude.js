@@ -183,7 +183,7 @@ function removeClaudeHistoryItem(wrapper) {
 }
 
 async function refreshClaudeState(id) {
-    const data = await fetchGpt5History(id, false);
+    const data = await fetchGpt5History(id);
     if (data.format !== 'claude') throw new Error('会话格式与 Claude Messages 不一致');
     renderClaudeHistory(data);
     renderMathAndCode(document.getElementById('chatBox'));

@@ -1210,7 +1210,7 @@
         }
     }
     function renderStability(row, raw) {
-        const values = Array.isArray(raw) ? raw : Array.isArray(raw?.buckets) ? raw.buckets : [];
+        const values = raw?.buckets || [];
         const now = Math.floor(Date.now() / STABILITY_BUCKET_MS);
         row.querySelectorAll('.stability-bar').forEach((bar, group) => {
             let stable = 0, total = 0;

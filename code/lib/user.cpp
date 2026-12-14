@@ -165,7 +165,7 @@ void apiuser(http_para* ssl){
 		std::string res=(std::string)"{\"name\":\""+puser->name+"\",\"admin\":"+(puser->admin?"true}":"false}");
 		return http_send(ssl,Hok Hc0 Hjson,res.c_str(),0);
 	}
-	else return http_send(ssl,Hok Hc0 Hjson,"{\"name\":null}",0);
+	return http_send(ssl,Hok Hc0 Hjson,"{}",0);
 }
 void change_password(http_para* ssl){
     user_* puser=getuser(ssl->get);

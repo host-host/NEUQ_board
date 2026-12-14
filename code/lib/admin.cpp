@@ -107,9 +107,7 @@ static json_mut admin_log_json(json_doc& doc,const admin_log_cursor& cursor){
     item.insert_nocpy("websearch",log.websearch);
     long long first=log.start>0?log.first-log.start:-1;
     if(first>=0)item.insert_nocpy("first",first/1000000000.0);
-    else item.insert_nocpy("first",doc.make_null());
     item.insert_nocpy("total",(log.end-log.start)/1000000000.0);
-    item.insert_nocpy("multiply",log.multiply);
     item.insert_nocpy("isswitch",log.isswitch==1);
     item.insert_nocpy("useage",log.useage);
     item.insert_nocpy("cost",log.cost);
@@ -119,7 +117,7 @@ static json_mut admin_log_json(json_doc& doc,const admin_log_cursor& cursor){
     static const char* const finish_reasons[]={nullptr,"stop","length","tool_calls","content_filter","other"};
     if(log.finish_reason&&log.finish_reason<sizeof(finish_reasons)/sizeof(*finish_reasons))item.insert("finish_reason",finish_reasons[log.finish_reason]);
     const char* info=log.info[0]?(const char*)ndb2_got(loginfo_db,log.info,0):0;
-    item.insert("info",info?info:"");
+    if(info&&*info)item.insert("info",info);
     return item;
 }
 void admin_log_list(http_para* a){

@@ -121,7 +121,7 @@ function removeGeminiHistoryItem(wrapper) {
 }
 
 async function refreshGeminiState(id) {
-    const data = await fetchGpt5History(id, false);
+    const data = await fetchGpt5History(id);
     if (data.format !== 'gemini') throw new Error('会话格式与 Gemini generateContent 不一致');
     renderGeminiHistory(data);
     renderMathAndCode(document.getElementById('chatBox'));

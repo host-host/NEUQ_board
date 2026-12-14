@@ -1,18 +1,14 @@
-let Models = [];
 const modelCatalog = new Map();
 let isAdmin = false; // 当前用户是否有授权模型权限
 let isLoggedIn = false;
 let gpt5ApiKey = '';
 let defaultProviders = {};
-const chatTitleCache = {};
-const chatContentCache = {};
 let requestSettings = { max_tokens: '' };
 let batchDeleteMode = false;
 const selectedHistoryIds = new Set();
 
 function syncChatTitle(id, title) {
     const normalizedTitle = typeof title === 'string' && title ? title : '新对话';
-    chatTitleCache[id] = normalizedTitle;
     const historyItem = [...document.querySelectorAll('.history-item')]
         .find(item => item.dataset.id === id);
     const historyTitle = historyItem?.querySelector('.history-title');
@@ -278,12 +274,10 @@ async function fetchModels() {//获取 AI 模型列表
         const addModelVariant = (name, provider, providerConfig, format) => {
             if (typeof name !== 'string' || !name) return;
             if (!modelCatalog.has(name)) {
-                modelCatalog.set(name, {name, hasPublic: false, hasPrivate: false, variants: []});
+                modelCatalog.set(name, {name, variants: []});
             }
             const model = modelCatalog.get(name);
             const isPublic = providerConfig.public === true;
-            if (isPublic) model.hasPublic = true;
-            else model.hasPrivate = true;
             const existing = model.variants.find(variant =>
                 variant.provider === provider && variant.format === format);
             if (existing) existing.isPublic = existing.isPublic || isPublic;
@@ -308,10 +302,9 @@ async function fetchModels() {//获取 AI 模型列表
                 if (providerConfig) formats.forEach(format => addModelVariant(name, provider, providerConfig, format));
             });
         }
-        Models = [...modelCatalog.values()];
         const container = document.getElementById('modelsContainer');
         container.innerHTML = '';
-        const accessibleModels = Models.filter(model => availableModelVariants(model.name).length > 0);
+        const accessibleModels = [...modelCatalog.values()].filter(model => availableModelVariants(model.name).length > 0);
         for (const model of accessibleModels) {
             const button = document.createElement('button');
             button.type = 'button';
@@ -509,7 +502,6 @@ async function renameHistoryChat(id, titleElement) {//重命名历史对话
         const result = await parseGpt5Json(response);
         if (result.ok === true) {
             syncChatTitle(id, trimmedName);
-            if (chatContentCache[id]) chatContentCache[id].name = trimmedName;
         } else alert("重命名失败");
     } catch (error) {
         alert("请求失败，请检查网络！");
@@ -545,15 +537,13 @@ async function shareCurrentChat() {//公开当前对话并复制分享链接
         alert(error.message || '请求错误，分享失败，请检查网络！');
     }
 }
-async function fetchGpt5History(id, useCache = true) {
-    if (useCache && chatContentCache[id]) return chatContentCache[id];
+async function fetchGpt5History(id) {
     const response = await fetch('/api/gpt5_history_get', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({con_id: id})
     });
     const data = await parseGpt5Json(response);
-    chatContentCache[id] = data;
     syncChatTitle(id, data.name);
     return data;
 }
@@ -569,7 +559,7 @@ async function selectHistoryChat(id, updateUrl = true, owned = true) {//选择�
     closeMobileSidebar();
 
     try {
-        const data = await fetchGpt5History(id, false);
+        const data = await fetchGpt5History(id);
         currentChatFormat = normalizeModelFormat(data.format);
         updateModelCompatibilityWarning();
         if (currentChatFormat === 'responses') renderResponsesHistory(data);
@@ -596,7 +586,6 @@ async function deleteHistoryChat(id) {//删除历史对话
     if (!confirm("确定要删除这个对话记录吗？此操作无法撤销。")) return;
     try {
         if (await requestDeleteHistory(id)) {
-            delete chatTitleCache[id];
             if (currentChatId === id) startNewChat();
             await loadUserHistory();
         } else alert("删除失败");
@@ -611,7 +600,6 @@ async function requestDeleteHistory(id) {//调用单条删除接口，供单删�
         body: JSON.stringify({con_id: id})
     });
     const result = await parseGpt5Json(response);
-    if (result.ok) delete chatContentCache[id];
     return result.ok === true;
 }
 async function deleteSelectedHistory() {//批量删除已选择的历史对话
@@ -628,7 +616,6 @@ async function deleteSelectedHistory() {//批量删除已选择的历史对话
         for (const id of ids) {
             try {
                 if (await requestDeleteHistory(id)) {
-                    delete chatTitleCache[id];
                     if (id === currentChatId) deletedCurrentChat = true;
                 } else failedIds.push(id);
             } catch (error) {

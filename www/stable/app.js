@@ -101,9 +101,9 @@ function normalizeBuckets(raw, currentBucket) {
 }
 
 function normalizeStats(raw) {
-    const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const data = raw || {};
     return {
-        buckets: Array.isArray(raw) ? raw : data.buckets,
+        buckets: data.buckets,
         latency: normalizeStatValue(data.latency),
         latency_n: normalizeStatValue(data.latency_n),
         alltime: normalizeStatValue(data.alltime),

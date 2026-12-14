@@ -198,7 +198,7 @@ function renderResponsesHistory(data) {
 }
 
 async function refreshResponsesState(id) {
-    const data = await fetchGpt5History(id, false);
+    const data = await fetchGpt5History(id);
     if (data.format !== 'responses') throw new Error('会话格式与 Responses 请求不一致');
     currentResponsesInput = Array.isArray(data.content)
         ? JSON.parse(JSON.stringify(data.content))

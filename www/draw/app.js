@@ -241,7 +241,7 @@
     }
 
     function renderProviderStability(raw) {
-        const values = Array.isArray(raw) ? raw : Array.isArray(raw?.buckets) ? raw.buckets : [];
+        const values = raw?.buckets || [];
         const now = Math.floor(Date.now() / STABILITY_BUCKET_MS);
         let stable = 0, total = 0;
         for (let offset = 0; offset < 96; offset++) {
