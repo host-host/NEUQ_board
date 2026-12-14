@@ -46,55 +46,62 @@ static string dayfile(time_t t){
     strftime(day,sizeof(day),"/%Y-%m-%d.jsonl",&lt);
     return (string)LOGDIR+day;
 }
-static void test(const string& model,const string& provider,const cppJSON& q,const cppJSON& conf){
-    cppJSON req=q["question"].clone(),rec("{}");
-    req.insert("model",model);
-    string format=q["format"];
-    if(format.empty())format="completions";
+static void test(const string& model,const string& provider,const char* name,json_const question,const cppJSON& conf){
+    json_doc doc;
+    json_mut req=doc.make(question["question"]),rec=doc.make_object();
+    req.put_nocpy("model",model.c_str());
+    const char* format=question["format"].valuestring();
+    if(!*format)format="completions";
     long long start=gpt6_now_ns();
-    gpt6_ret r=gpt6_work3(0,req.stringify_Unformatted().c_str(),model.c_str(),conf,format.c_str());
-    rec.insert("time",(double)time(0));
-    rec.insert("model",model);
-    rec.insert("provider",provider);
-    rec.insert("name",q.namestring());
-    rec.insert("question",std::move(req));
-    rec.insert("append",r.append);
-    if(q["ans"].IsString()){
-        rec.insert("ans",q["ans"].valuestring());
-        rec.insert("match",r.append.stringify_Unformatted().find(q["ans"].valuestring())!=string::npos);
+    char* message=req.stringify();
+    if(!message)return;
+    gpt6_ret result=gpt6_work3(0,message,model.c_str(),conf,format);
+    free(message);
+    rec.insert_nocpy("time",(long long)time(0));
+    rec.insert_nocpy("model",model.c_str());
+    rec.insert_nocpy("provider",provider.c_str());
+    rec.insert_nocpy("name",name);
+    rec.insert_nocpy("question",req);
+    string append=result.append.stringify_Unformatted();
+    rec.insert_nocpy("append",doc.parse(append.c_str()));
+    if(question["ans"].IsString()){
+        const char* expected=question["ans"].valuestring();
+        rec.insert_nocpy("ans",expected);
+        rec.insert_nocpy("match",append.find(expected)!=string::npos);
     }
-    rec.insert("stable",(double)r.stable);
-    rec.insert("httpcode",(double)r.httpcode);
-    rec.insert("info",r.info);
-    rec.insert("output",(double)r.output);
-    if(r.first_ns)rec.insert("first",(r.first_ns-start)/1000000000.0);
-    rec.insert("total",(r.end_ns-start)/1000000000.0);
+    rec.insert_nocpy("stable",result.stable);
+    rec.insert_nocpy("httpcode",(long long)result.httpcode);
+    rec.insert_nocpy("info",result.info.c_str());
+    rec.insert_nocpy("output",result.output);
+    if(result.first_ns)rec.insert_nocpy("first",(result.first_ns-start)/1000000000.0);
+    rec.insert_nocpy("total",(result.end_ns-start)/1000000000.0);
     mkdir(LOGDIR,0700);
     FILE* f=fopen(dayfile(time(0)).c_str(),"a");
     if(f){
-        string s=rec.stringify_Unformatted()+"\n";
-        fwrite(s.data(),1,s.size(),f);
+        rec.write_file(f,false,WRITEFLAG|YYJSON_WRITE_NEWLINE_AT_END);
         fclose(f);
     }
 }
 static void* loop(void*){
     for(;;sleep(30)){
-        cppJSON config=cppJSON::from_file(CONFIG),qs=cppJSON::from_file(QUESTION),providers=cppJSON::from_file("/web/res/pri/gpt2.json");
+        json_doc config(CONFIG),question_doc(QUESTION);
+        json_const qs=question_doc;
+        cppJSON providers=cppJSON::from_file("/web/res/pri/gpt2.json");
         if(!config||!qs||!providers.IsObject())continue;
-        config.insert("provider",std::move(providers));
-        for(cppJSON m:config["model"]){
-            if(!m["auto"])continue;
-            string model=m.namestring();
-            for(cppJSON pv:config["model"][model]["all"]){
-                string provider=pv;
-                cppJSON conf=config["provider"][provider];
+        for(json_obj_iter entry(config["model"]);entry.next();){
+            if(!entry.value()["auto"])continue;
+            string model=entry.key().valuestring();
+            for(json_arr_iter channel(entry.value()["all"]);channel.next();){
+                string provider=channel.value().valuestring();
+                cppJSON conf=providers[provider];
                 if(!conf)continue;
-                for(cppJSON q:qs){
-                    autotest_item* it=got(model,provider,q.namestring(),0),*ch=got(model,provider,"",0);
+                for(json_obj_iter question(qs);question.next();){
+                    const char* name=question.key().valuestring();
+                    autotest_item* it=got(model,provider,name,0),*ch=got(model,provider,"",0);
                     if(!it||!(it->vtime>0))continue;
                     long long v=it->vtime*3600,next=max(it->last,ch?ch->last:0)+v;//用户请求成功会顺延，但不超过2*vtime
                     if(time(0)<min(next,it->last+2*v))continue;
-                    test(model,provider,q,conf);
+                    test(model,provider,name,question.value(),conf);
                     it->last=time(0);
                 }
             }

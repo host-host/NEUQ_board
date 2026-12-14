@@ -124,12 +124,13 @@ pro_ret gotprovider(user_*p,cppJSON& config,string& model,const char*saved=0){
 void gpt5_apikey(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
-    cppJSON request(a->get+a->n),config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
+    json_doc request(a->get+a->n,a->m);
+    cppJSON config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
     if(!config)return my_http_error(a,"can not read gpt4.json.");
     if(!providers.IsObject())return my_http_error(a,"can not read gpt2.json.");
     config.insert("provider",std::move(providers));
     bool rotate=request["rotate"]==true;
-    string model=request["model"],provider=request["provider"];
+    string model=request["model"].valuestring(),provider=request["provider"].valuestring();
     if(!model.empty()&&!provider.empty()) {
         pro_ret tmp{};
         if(!config["model"][model]["provider"].has(provider.c_str())||!checkpro(tmp,p,config,model,provider))return my_http_error(a,"Invalid provider.");
@@ -140,21 +141,20 @@ void gpt5_apikey(http_para* a) {
     char apikey[31],apikey2[31];
     if(!get_apikey(p,APIKEY_NORMAL,rotate,apikey)||!get_apikey(p,APIKEY_OFFICIAL,request["rotate2"]==true,apikey2))return ERROR(H500,"Cannot get API key.");
     if(!p->token_limit&&p->admin)p->token_limit=10000000ULL;
-    cppJSON ans("{}");
-    ans.insert("api_key",(string)apikey);
-    ans.insert("api_key2",(string)apikey2);
-    ans.insert("token_limit",(double)p->token_limit);
-    ans.insert("token_used",(double)p->token_used);
+    json_mut ans=request.make_object(),selected=request.make_object();
+    ans.insert("api_key",apikey);
+    ans.insert("api_key2",apikey2);
+    ans.insert("token_limit",p->token_limit);
+    ans.insert("token_used",p->token_used);
     ans.insert("admin",p->admin!=0);
-    cppJSON selected("{}");
     for(cppJSON item:config["model"]) {
         string model=item.a->string;
         pro_ret sel=gotprovider(p,config,model);
-        if(sel.providers.size()>0)selected.insert(model.c_str(),sel.isauto?(string)"auto":sel.providers[0].provider);
-        else if(sel.modelava&&sel.saved)selected.insert(model.c_str(),sel.saved+(string)"(已失效)");
+        if(sel.providers.size()>0)selected.put(model.c_str(),sel.isauto?"auto":sel.providers[0].provider.c_str());
+        else if(sel.modelava&&sel.saved)selected.put(model.c_str(),(string(sel.saved)+"(已失效)").c_str());
     }
-    ans.insert("selected_provider",std::move(selected));
-    http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    ans.insert_nocpy("selected_provider",selected);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 static void gpt5_log(user_* p,const string& model,const string& provider,gpt6_ret&b,bool isauto,bool isswitch,reslog* rl,double cost) {
     reslog log;

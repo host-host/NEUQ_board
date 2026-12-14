@@ -1,6 +1,5 @@
 #include"gptapi4.h"
 #include"gptapi6.h"
-#include"cppJSON.h"
 #include"json.h"
 #include"ndb2.h"
 #include"user.h"
@@ -93,31 +92,32 @@ void gpt4_addstable(const char* a,bool stable,gpt6_ret* b,double o_cost,double c
     UNLOCK(c->lock);
 }
 void gpt4_askstable(http_para* a) {
-    cppJSON ask(a->get+a->n),ans("{}");
-    for(cppJSON i:ask){
-        std::string tp=i;
-        stablelog* cc=(stablelog*)ndb2_got(stable_db,tp.c_str(),0);
+    json_doc doc(a->get+a->n,a->m);
+    json_mut ans=doc.make_object();
+    for(json_arr_iter entry((json_const)doc);entry.next();){
+        const char* key=entry.value().valuestring();
+        if(ans.has(key))continue;
+        stablelog* cc=(stablelog*)ndb2_got(stable_db,key,0);
         if(!cc)continue;
-        if((unsigned long long)ndb2_gotmaxlen(cc)<sizeof(stablelog))cc=(stablelog*)ndb2_got(stable_db,tp.c_str(),sizeof(stablelog));
+        if((unsigned long long)ndb2_gotmaxlen(cc)<sizeof(stablelog))cc=(stablelog*)ndb2_got(stable_db,key,sizeof(stablelog));
         if(!cc)continue;//db error
         stablelog c1=*cc;
         int (*c)[2]=c1.c;
         int t=time(0)/(15*60),l=c1.uptime;
         for(int i=l+1;i<=t&&i<=l+ST_D;i++)c[i%ST_D][0]=c[i%ST_D][1]=0;
-        cppJSON tmp("[]");
+        json_mut buckets=doc.make_array(),stats=doc.make_object();
         for(int i=0;i<ST_D;i++){
-            tmp.push_back((double)c[i][0]);
-            tmp.push_back((double)c[i][1]);
+            buckets.push_back(c[i][0]);
+            buckets.push_back(c[i][1]);
         }
-        cppJSON stats("{}");
-        stats.insert("buckets",std::move(tmp));
-        stats.insert("latency",(double)c1.latency);
-        stats.insert("latency_n",(double)c1.latency_n);
-        stats.insert("alltime",(double)c1.alltime);
-        stats.insert("alltime_tokens",(double)c1.alltime_tokens);
-        ans.insert(i.valuestring().c_str(),std::move(stats));
+        stats.insert_nocpy("buckets",buckets);
+        stats.insert_nocpy("latency",c1.latency);
+        stats.insert_nocpy("latency_n",c1.latency_n);
+        stats.insert_nocpy("alltime",c1.alltime);
+        stats.insert_nocpy("alltime_tokens",c1.alltime_tokens);
+        ans.insert_nocpy(key,stats);
     }
-    return http_send(a,Hok Hjson Hc0,ans.stringify_Unformatted().c_str(),0);
+    http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void gpt4_asklog(http_para* a) {
     user_* p=getuser(a->get);
