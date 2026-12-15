@@ -1,7 +1,6 @@
 #include "gptapi5.h"
 #include "json.h"
 #include "gptapi4.h"
-#include "cppJSON.h"
 #include "gptapi6.h"
 #include "autotest.h"
 #include "mylib.h"
@@ -52,7 +51,7 @@ void gptapi5_init() {
 #define ERROR(H,message) http_send(a,H Hjson Hc0,"{\"error\":{\"message\":\"" message "\"}}",0)
 struct pro_ret1{
     string provider;
-    cppJSON price,cost;//卖价和成本价
+    json_mut price,cost;//卖价和成本价
 };
 struct pro_ret{
     vector<pro_ret1>providers;
@@ -64,46 +63,47 @@ struct core_struct{
     const char *format,*array_name;
     user_* p=nullptr;
     bool official=false,keeptitle=false;
-    cppJSON req,config;
+    json_doc req,config,providers;
     string model;
     pro_ret proret{};
-    pro_ret1 provider;
+    pro_ret1 provider{"",{nullptr,&config},{nullptr,&config}};
     size_t provider_index=0;
     char cachekey[44]{};
     int want=0,headsend=0,headsend_interval=0;
     long long startns_p=gpt6_now_ns(),startns=0;
-    gpt6_ret b{};
+    gpt6_ret b{{providers}};
     reslog rl{};
     double cost=0,ori=0;
     core_struct(http_para* http,const char* format,const char* array_name):a(http),format(format),array_name(array_name){}
 };
-static void mergeprice(cppJSON& price,const cppJSON& overrides){
-    for(cppJSON i:overrides){
-        string key=i.namestring();
-        cppJSON current=price[key];
-        if(current.IsObject()&&i.IsObject())mergeprice(current,i);
-        else price.insert(key.c_str(),i);
+static void mergeprice(json_mut price,json_const overrides){
+    for(json_obj_iter i(overrides);i.next();){
+        const char* key=i.key().valuestring();
+        json_mut current=price[key];
+        if(current.IsObject()&&i.value().IsObject())mergeprice(current,i.value());
+        else price.put(key,i.value());
     }
 }
-void initproret(pro_ret1*tmp,cppJSON a,cppJSON price){
-    tmp->price=price.clone();
-    if(!tmp->price.IsObject())tmp->price=cppJSON("{}");
-    tmp->cost=price.clone();
-    if(!tmp->cost.IsObject())tmp->cost=cppJSON("{}");
+void initproret(pro_ret1*tmp,json_const a,json_const price){
+    tmp->price=price;
+    if(!tmp->price.IsObject())tmp->price=price.f->make_object();
+    tmp->cost=price;
+    if(!tmp->cost.IsObject())tmp->cost=price.f->make_object();
     mergeprice(tmp->price,a["price"]);
     mergeprice(tmp->cost,a["cost"]);
 }
-bool checkpro(pro_ret&a,user_*p,cppJSON& config,string& model,string saved){
+bool checkpro(pro_ret&a,user_*p,json_const config,json_const providers,string& model,string saved){
     if(saved=="auto"){
-        cppJSON jmodel=config["model"][model],aut=jmodel["auto"];
+        json_const jmodel=config["model"][model],aut=jmodel["auto"];
         if(!aut)return 0;
-        pro_ret1 tmpre;
+        pro_ret1 tmpre{"",{nullptr,config.f},{nullptr,config.f}};
         initproret(&tmpre,jmodel["auto"],jmodel["price"]);
-        for(cppJSON i:aut["provider"]){
-            cppJSON tmp=config["provider"][i];
-            if(tmp&&(p->admin||tmp["public"]==true)&&!autotest_blocked(model.c_str(),((string)i).c_str())){
+        for(json_arr_iter channel(aut["provider"]);channel.next();){
+            const char* i=channel.value().valuestring();
+            json_const tmp=providers[i];
+            if(tmp&&(p->admin||tmp["public"]==true)&&!autotest_blocked(model.c_str(),i)){
                 tmpre.provider=i;
-                pro_ret1 tmp2;
+                pro_ret1 tmp2{"",{nullptr,config.f},{nullptr,config.f}};
                 initproret(&tmp2,tmp,jmodel["price"]);
                 tmpre.cost=std::move(tmp2.cost);
                 a.providers.push_back(tmpre);
@@ -115,9 +115,9 @@ bool checkpro(pro_ret&a,user_*p,cppJSON& config,string& model,string saved){
         }
         return 0;
     }
-    cppJSON tmp=config["provider"][saved];
+    json_const tmp=providers[saved];
     if(tmp&&(p->admin||tmp["public"]==true)){
-        pro_ret1 tmp2;
+        pro_ret1 tmp2{"",{nullptr,config.f},{nullptr,config.f}};
         initproret(&tmp2,tmp,config["model"][model]["price"]);
         tmp2.provider=saved;
         a.providers.push_back(std::move(tmp2));
@@ -126,14 +126,14 @@ bool checkpro(pro_ret&a,user_*p,cppJSON& config,string& model,string saved){
     }
     return 0;
 }
-pro_ret gotprovider(user_*p,cppJSON& config,string& model,const char*saved=0){
+pro_ret gotprovider(user_*p,json_const config,json_const providers,string& model,const char*saved=0){
     pro_ret ans{},ans2{};
     string key=(string)p->userid+"_"+model;
     if(!saved)saved=(const char*)ndb2_got(provider_db,key.c_str(),0);
     ans.saved=saved;
-    cppJSON pros=config["model"][model]["provider"];
-    if(pros.has(saved)&&checkpro(ans,p,config,model,saved))return ans;
-    for(cppJSON pro:pros)if(checkpro(saved?ans2:ans,p,config,model,pro)){
+    json_const pros=config["model"][model]["provider"];
+    if(pros.has(saved)&&checkpro(ans,p,config,providers,model,saved))return ans;
+    for(json_arr_iter pro(pros);pro.next();)if(checkpro(saved?ans2:ans,p,config,providers,model,pro.value().valuestring())){
             ans.modelava=true;
             return ans;
         }
@@ -143,15 +143,15 @@ void gpt5_apikey(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
     json_doc request(a->get+a->n,a->m);
-    cppJSON config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
+    json_doc config(CONFIG),provider_doc(PROVIDER_CONFIG);
+    json_const providers=provider_doc;
     if(!config)return my_http_error(a,"can not read gpt4.json.");
     if(!providers.IsObject())return my_http_error(a,"can not read gpt2.json.");
-    config.insert("provider",std::move(providers));
     bool rotate=request["rotate"]==true;
     string model=request["model"].valuestring(),provider=request["provider"].valuestring();
     if(!model.empty()&&!provider.empty()) {
         pro_ret tmp{};
-        if(!config["model"][model]["provider"].has(provider.c_str())||!checkpro(tmp,p,config,model,provider))return my_http_error(a,"Invalid provider.");
+        if(!config["model"][model]["provider"].has(provider.c_str())||!checkpro(tmp,p,config,providers,model,provider))return my_http_error(a,"Invalid provider.");
         string key=(string)p->userid+"_"+model;
         char* saved=(char*)ndb2_got(provider_db,key.c_str(),provider.size()+1);
         if(saved)memcpy(saved,provider.c_str(),provider.size()+1);
@@ -165,9 +165,9 @@ void gpt5_apikey(http_para* a) {
     ans.insert("token_limit",p->token_limit);
     ans.insert("token_used",p->token_used);
     ans.insert("admin",p->admin!=0);
-    for(cppJSON item:config["model"]) {
-        string model=item.a->string;
-        pro_ret sel=gotprovider(p,config,model);
+    for(json_obj_iter item(config["model"]);item.next();) {
+        string model=item.key().valuestring();
+        pro_ret sel=gotprovider(p,config,providers,model);
         if(sel.providers.size()>0)selected.put(model.c_str(),sel.isauto?"auto":sel.providers[0].provider.c_str());
         else if(sel.modelava&&sel.saved)selected.put(model.c_str(),(string(sel.saved)+"(已失效)").c_str());
     }
@@ -340,27 +340,29 @@ string curl_request(const string& body,string& url,string& key){
     curl_slist_free_all(headers);
     return response;
 }
-void maketitle(char*name,const string& b,const cppJSON& config){
+void maketitle(char*name,const string& b,json_const config){
     if(!name[0]){
-        string model=config["model"],url=config["url"],key=config["Authorization"];
+        string model=config["model"].valuestring(),url=config["url"].valuestring(),key=config["Authorization"].valuestring();
         if(model.empty()||url.empty()||key.empty())return;
-        cppJSON req(R"({"model":0,"messages":[{"role":"user","content":0}]})");
-        req["model"]=model;
-        req["messages"][0]["content"]="将以下回复的内容取一个简短的标题：\n"+b;
-        cppJSON response(curl_request(req.stringify_Unformatted(),url,key).c_str());
-        string title=response["choices"][0]["message"]["content"];
+        json_doc doc;
+        json_mut req=doc.parse(R"({"model":0,"messages":[{"role":"user","content":0}]})");
+        req["model"].replace(model);
+        req["messages"][(size_t)0]["content"].replace("将以下回复的内容取一个简短的标题：\n"+b);
+        string body=curl_request(req.stringify_string(),url,key);
+        json_doc response(body.data(),body.size());
+        string title=response["choices"][(size_t)0]["message"]["content"].valuestring();
         if(title.size()>4&&title.substr(0,2)=="**"&&title.substr(title.size()-2)=="**")title=title.substr(2,title.size()-4);
         if(title.size()>60)title=title.substr(0,utf8_substr(title.c_str(),56))+"...";
         if(!title.empty())strcpy(name,title.c_str());
     }
 }
-double gpt5_cost(gpt6_ret* usage,const cppJSON& price,reslog* rl) {//填充倍率和useage和used_tokens
+double gpt5_cost(gpt6_ret* usage,json_mut price,reslog* rl) {//填充倍率和useage和used_tokens
     memset(rl,0,sizeof(reslog));
     rl->used_tokens=usage->used_tokens;
     double mul=price["multiply"].valuedouble();
     if(mul==0)mul=1;
     // if(price["dollar"]==true)mul*=7;
-    string format=price["format"];
+    string format=price["format"].valuestring();
     if(format=="per"){
         mul*=price["input"].valuedouble();
         rl->type=1;
@@ -376,7 +378,7 @@ double gpt5_cost(gpt6_ret* usage,const cppJSON& price,reslog* rl) {//填充倍�
         rl->useage=ceil(rl->multiply*rl->used_tokens);
         return rl->useage*0.3/1000000;
     }
-    auto f=[](gpt6_ret* usage,const cppJSON& a,double mu,reslog* rl){
+    auto f=[](gpt6_ret* usage,json_mut a,double mu,reslog* rl){
         rl->type=2;
         double input=usage->input-usage->cache-usage->makecache;
         rl->inputm=a["input"].valuedouble()*mu;
@@ -422,7 +424,7 @@ static void makelog(const core_struct& c){
     json_doc doc;
     json_mut log=doc.make_object();
     log.insert("format",c.b.req.format);
-    string append_text=c.b.append.stringify_Unformatted();
+    string append_text=c.b.append.stringify_string();
     json_mut append=doc.parse(append_text.c_str());
     log.insert_nocpy("append",append);
     log.insert("used_tokens",c.b.used_tokens);
@@ -497,18 +499,22 @@ struct cache_entry{
     long long time,cache;
 };
 static int gpt5_cache_want(core_struct& c){
-    cppJSON arr=c.req[c.array_name];
+    json_const arr=c.req[c.array_name];
     if(!arr.IsArray())return 0;
     string head=(string)c.p->userid+c.format+"\n"+c.model;
     for(const char* field:{"tools","system","instructions","systemInstruction"}){
-        cppJSON v=c.req[field];
-        if(v.a)head+=(string)"\n"+field+"="+my_format(v,c.format,0).stringify_Unformatted();
+        json_const v=c.req[field];
+        if(v){
+            json_doc scratch;
+            head+=(string)"\n"+field+"="+my_format(scratch,scratch.make(v),c.format,0).stringify_string();
+        }
     }
     mylib_sha256(head.data(),head.size(),c.cachekey);
     int want=0;
     time_t now=time(0);
-    for(cppJSON msg:arr){
-        string s=c.cachekey+my_format(msg,c.format,1).stringify_Unformatted();
+    for(json_arr_iter msg(arr);msg.next();){
+        json_doc scratch;
+        string s=c.cachekey+my_format(scratch,scratch.make(msg.value()),c.format,1).stringify_string();
         mylib_sha256(s.data(),s.size(),c.cachekey);
         cache_entry* e=(cache_entry*)ndb2_got(cache_db,c.cachekey,0);
         if(e&&now<=e->time)want=e->cache;
@@ -524,35 +530,34 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     if(!c.p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
     c.official=!memcmp(c.p->apikey2,key.c_str()+3,28);
     if(!c.official&&memcmp(c.p->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    c.req=cppJSON(a->get+a->n);
-    c.config=cppJSON::from_file(CONFIG);
-    cppJSON providers=cppJSON::from_file(PROVIDER_CONFIG);
+    c.req.doc=yyjson_read(a->get+a->n,a->m,READFLAG);
+    c.config.doc=yyjson_read_file(CONFIG,READFLAG,0,0);
+    c.providers.doc=yyjson_read_file(PROVIDER_CONFIG,READFLAG,0,0);
+    json_const providers=c.providers;
     c.model=gpt6_request_model(a,c.req,format);
     if(!c.config["model"].has(c.model))return ERROR(H400,"Model not found or provider error.");
     if(!providers.IsObject())return ERROR(H500,"can not read gpt2.json.");
-    c.config.insert("provider",std::move(providers));
-    cppJSON tmpcheck=c.config["model"][c.model]["format"];
+    json_const tmpcheck=c.config["model"][c.model]["format"];
     if(tmpcheck&&!tmpcheck.has(format)){
         string b=(string)"{\"error\":{\"message\":\"模型 "+c.model +" 不支持 "+format+ " 格式\"}}";
         return http_send(a,H400 Hc0 Hjson,b.c_str(),b.size());
     }
     c.keeptitle=c.req["keeptitle"]==true;
-    requested_provider=c.official?c.config["model"][c.model]["of"]:c.req["nit_web_provider"].valuestring();
-    c.proret=gotprovider(c.p,c.config,c.model,requested_provider.empty()?nullptr:requested_provider.c_str());
+    requested_provider=c.official?c.config["model"][c.model]["of"].valuestring():c.req["nit_web_provider"].valuestring();
+    c.proret=gotprovider(c.p,c.config,providers,c.model,requested_provider.empty()?nullptr:requested_provider.c_str());
     if(c.official&&(c.proret.providers.empty()||requested_provider.empty()||requested_provider=="auto"))return ERROR(H400,"该模型无官渠可用");
     if(c.proret.providers.empty())return c.proret.modelava?ERROR(H400,"你选择的渠道已失效，请选择其他渠道"):ERROR(H400,"Model not found.");
     if(c.p->token_used>=c.p->token_limit)return ERROR(H400,"余额不足，访问 https://www.neuqboard.cn/token 获取更多信息");
     c.want=c.proret.isauto?gpt5_cache_want(c):0;//只有auto渠道fake缓存
-    c.headsend_interval=c.config.has("headsend_interval")?(int)c.config["headsend_interval"].valuedouble():30;//0表示关闭
+    c.headsend_interval=json_const(c.config).has("headsend_interval")?(int)c.config["headsend_interval"].valuedouble():30;//0表示关闭
     bool pre_issse=c.req["stream"]==true||strcmp(format,"gemini")==0;//gemini只接流式端点
     c.headsend=c.proret.isauto&&pre_issse&&c.headsend_interval>0;//只对auto渠道的流式请求保活
     for(;c.provider_index<c.proret.providers.size();c.provider_index++){
         c.provider=std::move(c.proret.providers[c.provider_index]);
-        gpt6_req request{};
+        gpt6_req request{providers[c.provider.provider]};
         request.a=a;
         request.message=a->get+a->n;
         request.model=c.model.c_str();
-        request.conf=c.config["provider"][c.provider.provider];
         request.format=format;
         request.send_before_first=c.provider_index+1==c.proret.providers.size();
         request.fakewant=c.want;
@@ -613,24 +618,26 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     }
     if(c.config["nohistory"]==true)return;//可以在配置文件里不让进历史记录（磁盘要满了的临时处理方法）
     if(!array_name||c.official)return;//image 不进历史记录功能
-    cppJSON input=c.req[array_name].clone();
+    json_doc history_doc,old_doc;
+    json_mut input=history_doc.make(c.req[array_name]);
     c.req.clear();//内存优化
-    cppJSON oldinput=my_format(input,format);
+    json_mut oldinput=my_format(old_doc,input,format);
     free(a->get);
     c.b.req.message=nullptr;
     a->get=0;//内存优化
     string().swap(c.b.body);
     string().swap(c.b.bodydelta);
     string().swap(c.b.ca);//内存优化
-    for(auto i:c.b.append)input.push_back(i);
+    for(json_arr_iter i(c.b.append);i.next();)input.push_back(i.value());
     char con_id[32]={0},newhash[44],hash[44];
     {
-        string new_input=(string)"new_input_"+c.p->userid+my_format(input,format).stringify_Unformatted();
+        json_doc scratch;
+        string new_input=(string)"new_input_"+c.p->userid+my_format(scratch,input,format).stringify_string();
         mylib_sha256(new_input.c_str(),new_input.length(),newhash);
     }//内存优化
-    string inp=input.stringify_Unformatted();
-    for(int i=1;i<=50&&oldinput.a&&oldinput.a->child;i++){
-        string s=(string)"new_input_"+c.p->userid+oldinput.stringify_Unformatted();
+    string inp=input.stringify_string();
+    for(int i=1;i<=50&&oldinput.size();i++){
+        string s=(string)"new_input_"+c.p->userid+oldinput.stringify_string();
         mylib_sha256(s.c_str(),s.length(),hash);
         content* cont=(content*)ndb2_got(content_db,(char*)ndb2_got(index_db,hash,0),0);
         if(cont&&!strcmp(cont->format,format)&&!strcmp(cont->hash,hash)){
@@ -676,7 +683,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     insert2index_db(newhash,con_id);
     if(c.b.used_tokens<=0||(c.b.append.IsArray()&&c.b.append.size()==0))return;
     char title[64]={0};
-    maketitle(title,c.b.append.stringify_Unformatted(),c.config["title"]);
+    maketitle(title,c.b.append.stringify_string(),c.config["title"]);
     con=(content*)ndb2_got(content_db,con_id,0);
     if(con&&!con->name[0]&&title[0])memcpy(con->name,title,strlen(title)+1);
 }

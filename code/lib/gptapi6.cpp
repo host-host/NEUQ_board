@@ -24,11 +24,44 @@ static inline ll max(ll a,ll b){
 static void gpt6_mark_first(gpt6_ret* ans){
     if(!ans->first_ns)ans->first_ns=gpt6_now_ns();
 }
-static void append(cppJSON& object,const char* key,const string& text) {
-    if(object.IsObject()&&!text.empty())object.insert(key,object[key].valuestring()+text);
+static size_t stream_capacity(size_t len){
+    return len<2?len:1ULL<<(64-__builtin_clzll(len-1));
 }
-static void gpt6_set_info(gpt6_ret* ans,const cppJSON& info) {
-    if(info)ans->info=info.stringify_Unformatted();
+static bool init_stream_string(json_mut field){
+    if(!field.IsString())return true;
+    size_t len=yyjson_mut_get_len(field.val),capacity=stream_capacity(len);
+    if(len==capacity)return true;
+    char* buffer=unsafe_yyjson_mut_str_alc(field.f->mdoc,capacity);
+    if(!buffer)return false;
+    memcpy(buffer,field.valuestring(),len+1);
+    return yyjson_mut_set_strn(field.val,buffer,len);
+}
+static void append(json_mut object,const char* key,json_mut text) {
+    if(!object.IsObject())return;
+    json_mut field=object[key];
+    if(!field){
+        field=object.f->make_nocpy("");
+        if(!object.insert_nocpy(object.f->make(key),field))return;
+    }
+    size_t len=field.IsString()?yyjson_mut_get_len(field.val):0;
+    size_t add=text.IsString()?yyjson_mut_get_len(text.val):0;
+    if(!add){
+        if(!field.IsString())yyjson_mut_set_strn(field.val,"",0);
+        return;
+    }
+    if(add>(UINT64_MAX>>YYJSON_TAG_BIT)-len)return;
+    char* buffer=const_cast<char*>(field.valuestring());
+    if(len+add>stream_capacity(len)){
+        buffer=unsafe_yyjson_mut_str_alc(field.f->mdoc,stream_capacity(len+add));
+        if(!buffer)return;
+        memcpy(buffer,field.valuestring(),len);
+    }
+    memcpy(buffer+len,text.valuestring(),add);
+    buffer[len+add]=0;
+    yyjson_mut_set_strn(field.val,buffer,len+add);
+}
+static void gpt6_set_info(gpt6_ret* ans,json_mut info) {
+    if(info)ans->info=info.stringify_string();
 }
 static void gpt6_set_finish_reason(gpt6_ret* ans,const string& reason){
     if(reason.empty()||reason=="FINISH_REASON_UNSPECIFIED")return;
@@ -39,7 +72,7 @@ static void gpt6_set_finish_reason(gpt6_ret* ans,const string& reason){
             reason=="PROHIBITED_CONTENT"||reason=="IMAGE_SAFETY"||reason=="IMAGE_PROHIBITED_CONTENT")ans->finish_reason=4;
     else ans->finish_reason=5;
 }
-static bool same(const cppJSON& a,const cppJSON& b) {
+static bool same(json_mut a,json_mut b) {
     if(!a.IsObject()||!b.IsObject())return 0;
     if(a.has("functionCall")||b.has("functionCall"))return 0;//每个 functionCall 都是独立调用，不能合并
     if(a["text"].IsString()&&b["text"].IsString())return (a["thought"]==true)==(b["thought"]==true);
@@ -74,7 +107,7 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
             "total_tokens": 40
         },
      */
-    auto f=[](gpt6_ret* ans,cppJSON t){
+    auto f=[](gpt6_ret* ans,json_mut t){
         if(!t)return;
         ans->used_tokens=t["total_tokens"].valuedouble();
         ans->input=t["input_tokens"].valuedouble();//input包含cache
@@ -87,50 +120,52 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
             sprintf(ttt,R"({"input_tokens": %lld,"input_tokens_details": {"cache_write_tokens": %lld,"cache_write_tokens_details": 
                 {"ttl_12h_tokens": %lld,"ttl_30m_tokens": %lld},"cached_tokens": %lld},"output_tokens": %lld,"output_tokens_details": {"reasoning_tokens": %lld},"total_tokens": %lld})",
                 ans->input,ans->makecache,0ll,ans->makecache,ans->cache,ans->output,(ll)t["output_tokens_details"]["reasoning_tokens"].valuedouble(),ans->used_tokens);
-            t.replace(cppJSON(ttt));
+            t.replace_nocpy(t.f->parse(ttt));
         }
     };
     if(issse&&resp.find("data: ")==0){
-        cppJSON a(&resp[6]);
+        json_doc doc(resp.data()+6,resp.size()-6);
+        json_mut a=doc;
         if(!a)return;
-        string type=a["type"];
+        string type=a["type"].valuestring();
         if(type=="response.output_item.added")gpt6_mark_first(ans);
         if(type=="response.output_item.done")gpt6_mark_first(ans);
         if(type=="response.output_text.delta")gpt6_mark_first(ans);
         if(type=="response.output_text.done")gpt6_mark_first(ans);
-        if(type=="response.output_item.done")ans->append.push_back(a["item"].clone());
+        if(type=="response.output_item.done")ans->append.push_back(a["item"]?a["item"]:doc.make_null());
         if(type=="response.incomplete")gpt6_set_finish_reason(ans,a["response"]["incomplete_details"]["reason"].valuestring());
         if(type=="response.completed"){
             ans->finish_reason=1;
-            ans->response_id=a["response"]["id"];
+            ans->response_id=a["response"]["id"].valuestring();
             ans->websearch=a["response"]["tool_usage"]["web_search"]["num_requests"].valuedouble();
             f(ans,a["response"]["usage"]);
-            if(ans->req.isauto)resp="data: "+a.stringify_Unformatted()+"\n";
+            if(ans->req.isauto)resp="data: "+a.stringify_string()+"\n";
         }
         if(type=="response.failed"){
             ans->stable=1001;
-            cppJSON info=a["response"]["error"];
+            json_mut info=a["response"]["error"];
             gpt6_set_info(ans,info?info:a);
         }
         if(type=="error"){
             ans->stable=1002;
-            cppJSON info=a["error"];
+            json_mut info=a["error"];
             gpt6_set_info(ans,info?info:a);
         }
     }else {
-        cppJSON a(resp.c_str());
+        json_doc doc(resp.data(),resp.size());
+        json_mut a=doc;
         if(!a)return;
         if(!issse){
-            ans->append=a["output"].clone();
+            ans->append=a["output"]?a["output"].clone(*ans->append.f):ans->append.f->make_null();
             if(a["status"]=="completed")ans->finish_reason=1;
             if(a["status"]=="incomplete")gpt6_set_finish_reason(ans,a["incomplete_details"]["reason"].valuestring());
             ans->response_id=a["id"].valuestring();
             f(ans,a["usage"]);
-            if(ans->req.isauto)resp=a.stringify_Unformatted();
+            if(ans->req.isauto)resp=a.stringify_string();
         }
         gpt6_set_info(ans,a["error"]);
         if(a["code"]=="GROUP_DISABLED")ans->stable=1007;
-        string p=a["error"]["type"];
+        string p=a["error"]["type"].valuestring();
         if(p=="rate_limit_error")ans->stable=1004;
         if(p=="model_not_found"||a["error"]["code"]=="model_not_found")ans->stable=1005;
         if(p=="upstream_error")ans->stable=1006;
@@ -158,7 +193,7 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
         }
     }
      */
-    auto f=[](gpt6_ret* ans,cppJSON usage){
+    auto f=[](gpt6_ret* ans,json_mut usage){
         if(!usage.IsObject())return;
         ans->input=max(ans->input,usage["prompt_tokens"].valuedouble());
         ans->output=max(ans->output,usage["completion_tokens"].valuedouble());
@@ -171,60 +206,64 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
             sprintf(ttt,R"({"prompt_tokens": %lld,"completion_tokens": %lld,"total_tokens": %lld,"prompt_tokens_details": {"cached_tokens": %lld,"cache_write_tokens": %lld,"audio_tokens": %lld,
                 "video_tokens": %lld},"completion_tokens_details": {"reasoning_tokens": %lld,"image_tokens": %lld,"audio_tokens": %lld,"accepted_prediction_tokens": %lld,"rejected_prediction_tokens": %lld}})",
                 ans->input,ans->output,ans->used_tokens,ans->cache,ans->makecache,0ll,0ll,(ll)usage["completion_tokens_details"]["reasoning_tokens"].valuedouble(),0ll,0ll,0ll,0ll);
-            usage.replace(cppJSON(ttt));
+            usage.replace_nocpy(usage.f->parse(ttt));
         }
     };
     if(issse&&resp.find("data: ")==0){
-        cppJSON res(resp.data()+6);
+        json_doc doc(resp.data()+6,resp.size()-6);
+        json_mut res=doc;
         if(!res.IsObject())return;
         gpt6_set_info(ans,res["error"]);
         f(ans,res["usage"]);
-        if(ans->req.isauto)resp="data: "+res.stringify_Unformatted()+"\n";
+        if(ans->req.isauto)resp="data: "+res.stringify_string()+"\n";
         if(ans->response_id.empty())ans->response_id=res["id"].valuestring();
-        cppJSON choice=res["choices"][0];
+        json_mut choice=res["choices"][(size_t)0];
         gpt6_set_finish_reason(ans,choice["finish_reason"].valuestring());
-        cppJSON delta=choice["delta"];
+        json_mut delta=choice["delta"];
         if(!delta.IsObject())return;
-        if(!delta["content"].valuestring().empty()||!delta["reasoning_content"].valuestring().empty()||!delta["reasoning"].valuestring().empty())gpt6_mark_first(ans);
-        if(!ans->append[0].IsObject())ans->append=cppJSON("[{\"role\":\"assistant\",\"content\":\"\"}]");
-        if(delta["reasoning_content"].IsString())ans->append[0].insert("reasoning_content",ans->append[0]["reasoning_content"].valuestring()+delta["reasoning_content"].valuestring());
-        string tmp=delta["content"];
-        if(!tmp.empty())ans->append[0]["content"]=ans->append[0]["content"].valuestring()+tmp;
-        cppJSON tool_calls=delta["tool_calls"];
+        if(*delta["content"].valuestring()||*delta["reasoning_content"].valuestring()||*delta["reasoning"].valuestring())gpt6_mark_first(ans);
+        json_doc& saved=*ans->append.f;
+        if(!ans->append[(size_t)0].IsObject())ans->append=saved.parse("[{\"role\":\"assistant\",\"content\":\"\"}]");
+        if(delta["reasoning_content"].IsString())append(ans->append[(size_t)0],"reasoning_content",delta["reasoning_content"]);
+        json_mut tmp=delta["content"];
+        if(*tmp.valuestring())append(ans->append[(size_t)0],"content",tmp);
+        json_mut tool_calls=delta["tool_calls"];
         if(tool_calls.IsArray()){//此处未验证过
             gpt6_mark_first(ans);
-            if(!ans->append[0]["tool_calls"].IsArray())ans->append[0].insert("tool_calls",cppJSON("[]"));
-            cppJSON calls=ans->append[0]["tool_calls"];
-            for(cppJSON item:tool_calls){
+            if(!ans->append[(size_t)0]["tool_calls"].IsArray())ans->append[(size_t)0].put_nocpy("tool_calls",saved.make_array());
+            json_mut calls=ans->append[(size_t)0]["tool_calls"];
+            for(json_arr_iter entries(tool_calls);entries.next();){
+                json_mut item=entries.value();
                 int index=item["index"].IsNumber()?(int)item["index"].valuedouble():calls.size();
                 if(index<0)continue;
-                while(calls.size()<=index)calls.push_back(cppJSON("{}"));
-                cppJSON call=calls[index];
-                if(!item["id"].valuestring().empty())call.insert("id",item["id"].valuestring());
-                if(!item["type"].valuestring().empty())call.insert("type",item["type"].valuestring());
-                cppJSON function=item["function"];
+                while(calls.size()<=index)calls.push_back_nocpy(saved.make_object());
+                json_mut call=calls[index];
+                if(*item["id"].valuestring())call.put("id",item["id"].valuestring());
+                if(*item["type"].valuestring())call.put("type",item["type"].valuestring());
+                json_mut function=item["function"];
                 if(!function.IsObject())continue;
-                if(!call["function"].IsObject())call.insert("function",cppJSON("{}"));
-                cppJSON target=call["function"];
-                if(!function["name"].valuestring().empty())target.insert("name",function["name"].valuestring());
-                if(function["arguments"].IsString())append(target,"arguments",function["arguments"].valuestring());
+                if(!call["function"].IsObject())call.put_nocpy("function",saved.make_object());
+                json_mut target=call["function"];
+                if(*function["name"].valuestring())target.put("name",function["name"].valuestring());
+                if(*function["arguments"].valuestring())append(target,"arguments",function["arguments"]);
             }
-            if(ans->append[0]["content"].valuestring().empty())ans->append[0].insert("content",(const char*)0);
+            if(!*ans->append[(size_t)0]["content"].valuestring())ans->append[(size_t)0].put_nocpy("content",saved.make_null());
         }
     }else{
-        cppJSON a(resp.c_str());
+        json_doc doc(resp.data(),resp.size());
+        json_mut a=doc;
         if(!a)return;
         if(!issse){
             gpt6_set_info(ans,a["error"]);
             f(ans,a["usage"]);
-            if(ans->req.isauto)resp=a.stringify_Unformatted();
-            gpt6_set_finish_reason(ans,a["choices"][0]["finish_reason"].valuestring());
-            cppJSON message=a["choices"][0]["message"].clone();
-            if(message)ans->append.push_back(std::move(message));
+            if(ans->req.isauto)resp=a.stringify_string();
+            gpt6_set_finish_reason(ans,a["choices"][(size_t)0]["finish_reason"].valuestring());
+            json_mut message=a["choices"][(size_t)0]["message"].clone(*ans->append.f);
+            if(message)ans->append.push_back_nocpy(message);
             ans->response_id=a["id"].valuestring();
         }
         gpt6_set_info(ans,a["error"]);
-        string p=a["error"]["type"];
+        string p=a["error"]["type"].valuestring();
         if(p=="rate_limit_error")ans->stable=1001;
         if(p=="model_not_found")ans->stable=1002;
     }
@@ -245,7 +284,7 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
         }
     }
     */
-    auto f=[](gpt6_ret* ans,cppJSON usage){
+    auto f=[](gpt6_ret* ans,json_mut usage){
         if(!usage.IsObject())return;
         ll input=usage["input_tokens"].valuedouble();
         ans->output=max(ans->output,usage["output_tokens"].valuedouble());
@@ -261,54 +300,62 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
                 "cache_read_input_tokens": %lld,"cache_creation": {"ephemeral_5m_input_tokens": %lld,"ephemeral_1h_input_tokens": %lld}})",
                 ans->input-ans->cache-ans->makecache,ans->output,(ll)usage["output_tokens_details"]["thinking_tokens"].valuedouble(),
                 ans->makecache,ans->cache,ans->makecache-ans->makecache_1h,ans->makecache_1h);
-            usage.replace(cppJSON(ttt));
+            usage.replace_nocpy(usage.f->parse(ttt));
         }
     };
+    json_doc& saved=*ans->append.f;
     if(issse&&resp.find("data: ")==0){
-        cppJSON res(resp.data()+6),append,tmp;
+        json_doc doc(resp.data()+6,resp.size()-6);
+        json_mut res=doc;
         if(!res)return;
         gpt6_set_info(ans,res["error"]);
         f(ans,res["usage"]);
         f(ans,res["message"]["usage"]);
-        if(ans->req.isauto)resp="data: "+res.stringify_Unformatted()+"\n";
+        if(ans->req.isauto)resp="data: "+res.stringify_string()+"\n";
         if(ans->response_id.empty())ans->response_id=res["message"]["id"].valuestring();
-        string type=res["type"];
+        string type=res["type"].valuestring();
         if(type=="message_delta")gpt6_set_finish_reason(ans,res["delta"]["stop_reason"].valuestring());
-        if(!ans->append.size())ans->append=cppJSON(R"([{"role":"assistant","content":[]}])");
-        append=ans->append[0]["content"];
-        if(type=="content_block_start")append.push_back(res["content_block"].clone());
-        tmp=append[int(res["index"].valuedouble())];
+        if(!ans->append.size())ans->append=saved.parse(R"([{"role":"assistant","content":[]}])");
+        json_mut append=ans->append[(size_t)0]["content"];
+        if(type=="content_block_start"){
+            json_mut block=res["content_block"]?res["content_block"].clone(saved):saved.make_null();
+            for(json_obj_iter fields(block);fields.next();)if(!init_stream_string(fields.value()))return;
+            append.push_back_nocpy(block);
+        }
+        json_mut tmp=append[int(res["index"].valuedouble())];
         if(type=="content_block_start")gpt6_mark_first(ans);
         if(type=="content_block_delta"){
             gpt6_mark_first(ans);
-            for(cppJSON i:res["delta"]){
-                string name=i.namestring();
+            for(json_obj_iter i(res["delta"]);i.next();){
+                string name=i.key().valuestring();
                 if(name=="type")continue;
-                tmp.insert(name.c_str(),tmp[name].valuestring()+i.valuestring());
+                ::append(tmp,name.c_str(),i.value());
             }
         }
         if(type=="content_block_stop"&&tmp["partial_json"].IsString()){
-            cppJSON input(tmp["partial_json"].valuestring().c_str());
-            if(input)tmp.insert("input",std::move(input));
+            json_mut input=saved.parse(tmp["partial_json"].valuestring());
+            if(!init_stream_string(input))return;
+            if(input)tmp.put_nocpy("input",input);
             tmp.erase("partial_json");
         }
         if(type=="error")ans->stable=1001;
     }else{
-        cppJSON res(resp.c_str());
+        json_doc doc(resp.data(),resp.size());
+        json_mut res=doc;
         if(!res)return;
         if(!issse){//未验证
             gpt6_set_info(ans,res["error"]);
             f(ans,res["usage"]);
-            if(ans->req.isauto)resp=res.stringify_Unformatted();
+            if(ans->req.isauto)resp=res.stringify_string();
             ans->response_id=res["id"].valuestring();
             if(!(res["type"]=="message"))return;
             gpt6_set_finish_reason(ans,res["stop_reason"].valuestring());
-            cppJSON history("{}");
+            json_mut history=saved.make_object();
             string role=res["role"].valuestring();
             history.insert("role",role.empty()?"assistant":role);
-            history.insert("content",res["content"].IsArray()||res["content"].IsString()?res["content"].clone():cppJSON("[]"));
-            ans->append=cppJSON("[]");
-            ans->append.push_back(std::move(history));
+            history.insert_nocpy("content",res["content"].IsArray()||res["content"].IsString()?res["content"].clone(saved):saved.make_array());
+            ans->append=saved.make_array();
+            ans->append.push_back_nocpy(history);
         }
         // cppJSON a(&tmp[0]);
         // string p=a["error"]["type"];
@@ -317,7 +364,7 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
 }
 void gpt6_parse_gemini(gpt6_ret* ans,string& tmp,bool issse){//未验证
     //暂不做faketoken
-    auto f=[](gpt6_ret* ans,cppJSON usage){
+    auto f=[](gpt6_ret* ans,json_mut usage){
         if(!usage.IsObject())return;
         ans->input=max(ans->input,usage["promptTokenCount"].valuedouble());
         ans->output=max(ans->output,usage["candidatesTokenCount"].valuedouble()+usage["thoughtsTokenCount"].valuedouble());
@@ -325,48 +372,54 @@ void gpt6_parse_gemini(gpt6_ret* ans,string& tmp,bool issse){//未验证
         ans->used_tokens=max(ans->used_tokens,usage["totalTokenCount"].valuedouble());
     };
     if(issse&&tmp.find("data: ")==0){
-        cppJSON res(tmp.data()+6),parts,last;
+        json_doc doc(tmp.data()+6,tmp.size()-6);
+        json_mut res=doc;
         gpt6_set_info(ans,res["error"]);
         f(ans,res["usageMetadata"]);
-        if(!res["responseId"].valuestring().empty())ans->response_id=res["responseId"].valuestring();
-        cppJSON candidate=res["candidates"][0];
+        if(*res["responseId"].valuestring())ans->response_id=res["responseId"].valuestring();
+        json_mut candidate=res["candidates"][(size_t)0];
         gpt6_set_finish_reason(ans,candidate["finishReason"].valuestring());
-        cppJSON chunk=candidate["content"];
+        json_mut chunk=candidate["content"];
         if(!chunk["parts"].size())return;
         gpt6_mark_first(ans);
-        if(!ans->append.size())ans->append=cppJSON(R"([{"role":"model","parts":[]}])");
-        if(!chunk["role"].valuestring().empty())ans->append[0].insert("role",chunk["role"].valuestring());
-        parts=ans->append[0]["parts"];
-        for(cppJSON part:chunk["parts"]){//gemini 每个 chunk 都是新片段，同类型的合并到上一个 part
-            last=parts[parts.size()-1];
-            if(!same(last,part))parts.push_back(part.clone());
-            else if(part["text"].IsString())last.insert("text",last["text"].valuestring()+part["text"].valuestring());
+        if(!ans->append.size())ans->append=ans->append.f->parse(R"([{"role":"model","parts":[]}])");
+        if(*chunk["role"].valuestring())ans->append[(size_t)0].put("role",chunk["role"].valuestring());
+        json_mut parts=ans->append[(size_t)0]["parts"];
+        for(json_arr_iter entries(chunk["parts"]);entries.next();){//gemini 每个 chunk 都是新片段，同类型的合并到上一个 part
+            json_mut part=entries.value();
+            json_mut last=parts[parts.size()-1];
+            if(!same(last,part)){
+                json_mut copy=part.clone(*parts.f);
+                if(!init_stream_string(copy["text"]))return;
+                parts.push_back_nocpy(copy);
+            }else if(part["text"].IsString())append(last,"text",part["text"]);
             else last.replace(part);
         }
         return;
     }else{
         if(!issse){
-            cppJSON res(tmp.c_str(),(int)tmp.size());
+            json_doc doc(tmp.data(),tmp.size());
+            json_mut res=doc;
             gpt6_set_info(ans,res["error"]);
             f(ans,res["usageMetadata"]);
             ans->response_id=res["responseId"].valuestring();
-            cppJSON candidate=res["candidates"][0];
+            json_mut candidate=res["candidates"][(size_t)0];
             gpt6_set_finish_reason(ans,candidate["finishReason"].valuestring());
-            cppJSON chunk=candidate["content"];
+            json_mut chunk=candidate["content"];
             if(!chunk["parts"].size())return;
-            cppJSON history=chunk.clone();
-            if(history["role"].valuestring().empty())history.insert("role","model");
-            ans->append=cppJSON("[]");
-            ans->append.push_back(std::move(history));
+            json_mut history=chunk.clone(*ans->append.f);
+            if(!*history["role"].valuestring())history.put_nocpy("role","model");
+            ans->append=ans->append.f->make_array();
+            ans->append.push_back_nocpy(history);
         }
-        cppJSON a(&tmp[0]);
-        cppJSON p=a["error"];
+        json_doc a(tmp.data(),tmp.size());
+        json_const p=a["error"];
         if(p["status"]=="INVALID_ARGUMENT")ans->stable=3;
     }
 }
 void gpt6_parse_image(gpt6_ret* ans,string& tmp,bool issse) {
     if(issse)return;//图像好像都是非流
-    cppJSON res(tmp.c_str());
+    json_doc res(tmp.data(),tmp.size());
     gpt6_set_info(ans,res["error"]);
     if(res["data"]){
         ans->used_tokens=1;
@@ -546,13 +599,12 @@ static void gpt6_responses_sum2rea(json_mut request){
     }
 }
 gpt6_ret gpt6_work3(const gpt6_req& req){
-    const cppJSON& conf=req.conf;
+    json_const conf=req.conf;
     const char *model=req.model,*format=req.format;
-    if(conf["map"][model].IsString())model=conf["map"][model].a->valuestring;
+    if(conf["map"][model].IsString())model=conf["map"][model].valuestring();
     gpt6_ret ans{req};
     ans.alive_ns=gpt6_now_ns();
     ans.send=req.send_before_first;
-    ans.append=cppJSON("[]");
     // ans.start_ns=gpt6_now_ns();
     CURL* curl=curl_easy_init();
     if(!curl) {
@@ -561,9 +613,9 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
         return ans;
     }
     char curl_error[CURL_ERROR_SIZE]={0};
-    string Authorization=conf["Authorization"],url=conf["url"],mm,proxy=conf["proxy"],realf=conf["fmap"][format];
+    string Authorization=conf["Authorization"].valuestring(),url=conf["url"].valuestring(),mm,proxy=conf["proxy"].valuestring(),realf=conf["fmap"][format].valuestring();
     if(realf.empty())realf=format;
-    if(conf.has("url_claude")&&realf=="claude")url=conf["url_claude"];//单独适配deepseek的两种格式url不同
+    if(conf.has("url_claude")&&realf=="claude")url=conf["url_claude"].valuestring();//单独适配deepseek的两种格式url不同
     struct curl_slist* headers=curl_slist_append(0,"Content-Type: application/json");
     if(realf=="responses"||realf=="completions"||realf=="image")Authorization="Authorization: Bearer "+Authorization;
     if(realf=="claude")Authorization="x-api-key: "+Authorization;
@@ -604,8 +656,7 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
         }
     }
     if(conf["append"].IsObject()){
-        json_mut extra=doc.parse(conf["append"].stringify_Unformatted());
-        for(json_obj_iter fields(extra);fields.next();)u.put(fields.key().valuestring(),fields.value());
+        for(json_obj_iter fields(conf["append"]);fields.next();)u.put(fields.key().valuestring(),fields.value());
     }
     if(realf=="completions"&&conf["responses_sum2rea"]==true)gpt6_chat_res2recon(u);
     if(realf=="responses"&&conf["responses_sum2rea"]==true)gpt6_responses_sum2rea(u);//deepseek特例，需要 return the reasoning_content
@@ -665,7 +716,7 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
     gpt6_flush(&ans);
     return ans;
 }
-string gpt6_request_model(http_para* a,const cppJSON& request,const string& format) {
+string gpt6_request_model(http_para* a,json_const request,const string& format) {
     if(format!="gemini")return request["model"].valuestring();
     if(!a||!a->get)return string();
     string request_line(a->get,(size_t)a->n);
@@ -678,48 +729,50 @@ string gpt6_request_model(http_para* a,const cppJSON& request,const string& form
 static const set<string>completions_allow={"role","tool_calls","tool_call_id","content","name","function_call","refusal","audio","reasoning_content"};
 static const set<string>responses_allow={"type","call_id","output","name","input","role","content","encrypted_content"};
 static const set<string>claude_allow={"role","content"};
-cppJSON my_format(const cppJSON& a,const string& format,int k){
+json_mut my_format(json_doc& doc,json_mut a,const string& format,int k){
     if(a.IsArray()){
-        cppJSON result("[]");
-        for(cppJSON item:a)result.push_back(my_format(item,format,k-1));
+        json_mut result=doc.make_array();
+        for(json_arr_iter item(a);item.next();)result.push_back_nocpy(my_format(doc,item.value(),format,k-1));
         return result;
     }
     if(a.IsObject()){
-        map<string,cppJSON> items;
-        for(cppJSON item:a){
+        map<string,json_mut> items;
+        for(json_obj_iter fields(a);fields.next();){
+            json_mut item=fields.value();
             if(item.IsNull()||((item.IsArray()||item.IsObject())&&!item.size()))continue;
+            string key=fields.key().valuestring();
             if(format=="completions"&&k==1){
-                if(!completions_allow.count(item.a->string))continue;
+                if(!completions_allow.count(key))continue;
             }
             if(format=="responses"&&k==1){
-                if(!responses_allow.count(item.a->string))continue;
+                if(!responses_allow.count(key))continue;
             }
             if(format=="claude"&&k==1){
-                if(!claude_allow.count(item.a->string))continue;
+                if(!claude_allow.count(key))continue;
                 if(item.IsArray()&&!item.size())continue;
                 if(item.IsNull())continue;
             }
             if(format=="claude" && k==-1) {
-                if(strcmp(item.a->string,"cache_control")==0)continue;
-                if(strcmp(item.a->string,"caller")==0)continue;
-                if(a["type"]=="tool_use" &&!a["id"].valuestring().empty() &&strcmp(item.a->string,"input")==0)continue;
+                if(key=="cache_control")continue;
+                if(key=="caller")continue;
+                if(a["type"]=="tool_use" && *a["id"].valuestring() && key=="input")continue;
             }
             if((k==1||k==-1)&&format=="claude"){
-                if(strcmp(item.a->string,"content")==0&&item.IsString()){
-                    cppJSON tmp("[{}]");
-                    tmp[0].insert("text",item.valuestring());
-                    tmp[0].insert("type","text");
-                    items[item.a->string]=std::move(tmp);
+                if(key=="content"&&item.IsString()){
+                    json_mut tmp=doc.parse("[{}]");
+                    tmp[(size_t)0].insert("text",item.valuestring());
+                    tmp[(size_t)0].insert("type","text");
+                    items.insert_or_assign(key,tmp);
                     continue;
                 }
             }
-            cppJSON tmp=my_format(item,format,k-1);
-            if(tmp.IsNull()||((tmp.IsArray()||tmp.IsObject())&&!tmp.size())||(tmp.IsString()&&tmp.valuestring()==""))continue;
-            items[item.a->string]=std::move(tmp);
+            json_mut tmp=my_format(doc,item,format,k-1);
+            if(tmp.IsNull()||((tmp.IsArray()||tmp.IsObject())&&!tmp.size())||(tmp.IsString()&&!*tmp.valuestring()))continue;
+            items.insert_or_assign(key,tmp);
         }
-        cppJSON result("{}");
-        for(auto& item:items)result.insert(item.first.c_str(),std::move(item.second));
+        json_mut result=doc.make_object();
+        for(auto& item:items)result.insert_nocpy(doc.make(item.first),item.second);
         return result;
     }
-    return a.clone();
+    return doc.make(a);
 }

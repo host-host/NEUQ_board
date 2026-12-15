@@ -1,5 +1,4 @@
 #include "autotest.h"
-#include "cppJSON.h"
 #include "json.h"
 #include "gptapi6.h"
 #include "mylib.h"
@@ -46,7 +45,7 @@ static string dayfile(time_t t){
     strftime(day,sizeof(day),"/%Y-%m-%d.jsonl",&lt);
     return (string)LOGDIR+day;
 }
-static void test(const string& model,const string& provider,const char* name,json_const question,const cppJSON& conf){
+static void test(const string& model,const string& provider,const char* name,json_const question,json_const conf){
     json_doc doc;
     json_mut req=doc.make(question["question"]),rec=doc.make_object();
     req.put_nocpy("model",model.c_str());
@@ -55,10 +54,9 @@ static void test(const string& model,const string& provider,const char* name,jso
     long long start=gpt6_now_ns();
     char* message=req.stringify();
     if(!message)return;
-    gpt6_req request{};
+    gpt6_req request{conf};
     request.message=message;
     request.model=model.c_str();
-    request.conf=conf;
     request.format=format;
     gpt6_ret result=gpt6_work3(request);
     free(message);
@@ -68,7 +66,7 @@ static void test(const string& model,const string& provider,const char* name,jso
     rec.insert_nocpy("provider",provider.c_str());
     rec.insert_nocpy("name",name);
     rec.insert_nocpy("question",req);
-    string append=result.append.stringify_Unformatted();
+    string append=result.append.stringify_string();
     rec.insert_nocpy("append",doc.parse(append.c_str()));
     if(question["ans"].IsString()){
         const char* expected=question["ans"].valuestring();
@@ -92,14 +90,15 @@ static void* loop(void*){
     for(;;sleep(30)){
         json_doc config(CONFIG),question_doc(QUESTION);
         json_const qs=question_doc;
-        cppJSON providers=cppJSON::from_file("/web/res/pri/gpt2.json");
+        json_doc provider_doc("/web/res/pri/gpt2.json");
+        json_const providers=provider_doc;
         if(!config||!qs||!providers.IsObject())continue;
         for(json_obj_iter entry(config["model"]);entry.next();){
             if(!entry.value()["auto"])continue;
             string model=entry.key().valuestring();
             for(json_arr_iter channel(entry.value()["all"]);channel.next();){
                 string provider=channel.value().valuestring();
-                cppJSON conf=providers[provider];
+                json_const conf=providers[provider];
                 if(!conf)continue;
                 for(json_obj_iter question(qs);question.next();){
                     const char* name=question.key().valuestring();

@@ -1,18 +1,18 @@
 #ifndef GPTAPI6_H
 #define GPTAPI6_H
 #include"http.h"
-#include"cppJSON.h"
+#include"json.h"
 #include<ctime>
 #include<map>
 #include<memory>
 #include<string>
-std::string gpt6_request_model(http_para* a,const cppJSON& request,const std::string& format);
-cppJSON my_format(const cppJSON& a,const std::string& format,int k=2);
+std::string gpt6_request_model(http_para* a,json_const request,const std::string& format);
+json_mut my_format(json_doc& doc,json_mut a,const std::string& format,int k=2);
 struct gpt6_req{
+    json_const conf;//["provider"][provider]
     http_para* a=0;//0就是没有下游
     const char *message;//原始消息
     const char *model;//请求的模型
-    cppJSON conf;//["provider"][provider]
     const char* format;
     bool send_before_first=true;
     long long fakewant=0;//匹配到的最长
@@ -24,7 +24,7 @@ struct gpt6_ret{
     gpt6_req req;
     void *internal;
     void(*change_response)(std::string& resp,void* internal,bool issse);
-    cppJSON append;
+    json_mut append=req.conf.f->make_array();
     long long used_tokens;
     long long input,output,cache,makecache;//总输入（包含缓存读写），总输出，缓存读，缓存写
     long long makecache_1h;//makecache包含makecache_1h
