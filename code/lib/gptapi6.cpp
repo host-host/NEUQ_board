@@ -46,13 +46,14 @@ static bool same(const cppJSON& a,const cppJSON& b) {
     return a.has("thoughtSignature")&&b.has("thoughtSignature");
 }
 void fakecache(gpt6_ret* ans){
-    ll m=min(ans->fakewant,ans->input-14)-ans->cache;
+    ll want=ans->req.fakewant*ans->req.conf["fakewant"].valuedouble();
+    ll m=min(want,ans->input-14)-ans->cache;
     if(m<0)m=0;
     ans->cache+=m;
     ll mm=std::min(m,ans->makecache);
     ans->makecache-=mm;
     ans->makecache_1h=std::min(ans->makecache_1h,ans->makecache);
-    if(ans->hasmakecache&&ans->makecache==0&&ans->input-26>=1024)ans->makecache=std::max(ans->input-26-ans->cache,0ll);
+    if(ans->req.hasmakecache&&ans->makecache==0&&ans->input-26>=1024)ans->makecache=std::max(ans->input-26-ans->cache,0ll);
 }
 void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
     /**
@@ -80,7 +81,7 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
         ans->costcache=ans->cache=t["input_tokens_details"]["cached_tokens"].valuedouble();
         ans->costmakecache=ans->makecache=t["input_tokens_details"]["cache_write_tokens"].valuedouble();//makecache==0
         ans->output=t["output_tokens"].valuedouble();
-        if(ans->isauto){
+        if(ans->req.isauto){
             fakecache(ans);
             char ttt[1024];
             sprintf(ttt,R"({"input_tokens": %lld,"input_tokens_details": {"cache_write_tokens": %lld,"cache_write_tokens_details": 
@@ -104,7 +105,7 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
             ans->response_id=a["response"]["id"];
             ans->websearch=a["response"]["tool_usage"]["web_search"]["num_requests"].valuedouble();
             f(ans,a["response"]["usage"]);
-            if(ans->isauto)resp="data: "+a.stringify_Unformatted()+"\n";
+            if(ans->req.isauto)resp="data: "+a.stringify_Unformatted()+"\n";
         }
         if(type=="response.failed"){
             ans->stable=1001;
@@ -125,7 +126,7 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
             if(a["status"]=="incomplete")gpt6_set_finish_reason(ans,a["incomplete_details"]["reason"].valuestring());
             ans->response_id=a["id"].valuestring();
             f(ans,a["usage"]);
-            if(ans->isauto)resp=a.stringify_Unformatted();
+            if(ans->req.isauto)resp=a.stringify_Unformatted();
         }
         gpt6_set_info(ans,a["error"]);
         if(a["code"]=="GROUP_DISABLED")ans->stable=1007;
@@ -164,7 +165,7 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
         ans->costcache=ans->cache=max(ans->costcache,usage["prompt_tokens_details"]["cached_tokens"].valuedouble());
         ans->costmakecache=ans->makecache=max(ans->costmakecache,usage["prompt_tokens_details"]["cache_write_tokens"].valuedouble());
         ans->used_tokens=max(ans->used_tokens,max(usage["total_tokens"].valuedouble(),ans->input+ans->output));
-        if(ans->isauto){
+        if(ans->req.isauto){
             fakecache(ans);
             char ttt[1024];
             sprintf(ttt,R"({"prompt_tokens": %lld,"completion_tokens": %lld,"total_tokens": %lld,"prompt_tokens_details": {"cached_tokens": %lld,"cache_write_tokens": %lld,"audio_tokens": %lld,
@@ -178,7 +179,7 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
         if(!res.IsObject())return;
         gpt6_set_info(ans,res["error"]);
         f(ans,res["usage"]);
-        if(ans->isauto)resp="data: "+res.stringify_Unformatted()+"\n";
+        if(ans->req.isauto)resp="data: "+res.stringify_Unformatted()+"\n";
         if(ans->response_id.empty())ans->response_id=res["id"].valuestring();
         cppJSON choice=res["choices"][0];
         gpt6_set_finish_reason(ans,choice["finish_reason"].valuestring());
@@ -216,7 +217,7 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
         if(!issse){
             gpt6_set_info(ans,a["error"]);
             f(ans,a["usage"]);
-            if(ans->isauto)resp=a.stringify_Unformatted();
+            if(ans->req.isauto)resp=a.stringify_Unformatted();
             gpt6_set_finish_reason(ans,a["choices"][0]["finish_reason"].valuestring());
             cppJSON message=a["choices"][0]["message"].clone();
             if(message)ans->append.push_back(std::move(message));
@@ -253,7 +254,7 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
         ans->costmakecache=ans->makecache=max((ll)usage["cache_creation_input_tokens"].valuedouble(),ans->makecache_1h);
         ans->input=input+ans->cache+ans->makecache;
         ans->used_tokens=ans->input+ans->output;
-        if(ans->isauto){
+        if(ans->req.isauto){
             fakecache(ans);
             char ttt[1024];
             sprintf(ttt,R"({"input_tokens": %lld,"output_tokens": %lld,"output_tokens_details": {"thinking_tokens": %lld},"cache_creation_input_tokens": %lld,
@@ -269,7 +270,7 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
         gpt6_set_info(ans,res["error"]);
         f(ans,res["usage"]);
         f(ans,res["message"]["usage"]);
-        if(ans->isauto)resp="data: "+res.stringify_Unformatted()+"\n";
+        if(ans->req.isauto)resp="data: "+res.stringify_Unformatted()+"\n";
         if(ans->response_id.empty())ans->response_id=res["message"]["id"].valuestring();
         string type=res["type"];
         if(type=="message_delta")gpt6_set_finish_reason(ans,res["delta"]["stop_reason"].valuestring());
@@ -298,7 +299,7 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
         if(!issse){//未验证
             gpt6_set_info(ans,res["error"]);
             f(ans,res["usage"]);
-            if(ans->isauto)resp=res.stringify_Unformatted();
+            if(ans->req.isauto)resp=res.stringify_Unformatted();
             ans->response_id=res["id"].valuestring();
             if(!(res["type"]=="message"))return;
             gpt6_set_finish_reason(ans,res["stop_reason"].valuestring());
@@ -374,12 +375,13 @@ void gpt6_parse_image(gpt6_ret* ans,string& tmp,bool issse) {
     }
 }
 void gpt6_parse2(gpt6_ret* ans,string &tmp,bool issse){
-    if(strcmp(ans->format,"responses")==0)gpt6_parse_responses(ans,tmp,issse);
-    if(strcmp(ans->format,"completions")==0)gpt6_parse_completions(ans,tmp,issse);
-    if(strcmp(ans->format,"claude")==0)gpt6_parse_claude(ans,tmp,issse);
-    if(strcmp(ans->format,"gemini")==0)gpt6_parse_gemini(ans,tmp,issse);
-    if(strcmp(ans->format,"image")==0)gpt6_parse_image(ans,tmp,issse);
-    if(ans->a)ans->ca+=tmp;
+    const char* format=ans->req.format;
+    if(strcmp(format,"responses")==0)gpt6_parse_responses(ans,tmp,issse);
+    if(strcmp(format,"completions")==0)gpt6_parse_completions(ans,tmp,issse);
+    if(strcmp(format,"claude")==0)gpt6_parse_claude(ans,tmp,issse);
+    if(strcmp(format,"gemini")==0)gpt6_parse_gemini(ans,tmp,issse);
+    if(strcmp(format,"image")==0)gpt6_parse_image(ans,tmp,issse);
+    if(ans->req.a)ans->ca+=tmp;
 }
 void gpt6_parse(gpt6_ret* ans,string tmp,bool issse){//处理 append used_tokens input output cache makecache first response_id
     if(ans->change_response)ans->change_response(tmp,ans->internal,issse);
@@ -401,7 +403,7 @@ static size_t gpt6header(char* ptr,size_t size,size_t count,void* userdata) {
 }
 void gpt6_flush(gpt6_ret* ans){
     if(!ans->send)return;
-    if(ans->a)http_send(ans->a,0,ans->ca.data(),ans->ca.size());
+    if(ans->req.a)http_send(ans->req.a,0,ans->ca.data(),ans->ca.size());
     ans->ca.clear();
 }
 static size_t gpt6body(void* ptr,size_t size,size_t count,void* userdata) {
@@ -415,7 +417,7 @@ static size_t gpt6body(void* ptr,size_t size,size_t count,void* userdata) {
         ans->issse=strcasestr(ans->header.c_str(),"text/event-stream")?2:1;
         string head=httpcode(status);
         head+=ans->issse==2?Hsse Hc0 Hclo "\r\n":Hjson Hc0 Hclo "\r\n";
-        if(ans->a&&ans->headsend!=2)ans->ca+=head;
+        if(ans->req.a&&ans->req.headsend!=2)ans->ca+=head;
     }
     string tmp((char*)ptr,n);
     if(ans->issse==2)ans->bodydelta+=tmp;
@@ -438,16 +440,17 @@ static size_t gpt6body(void* ptr,size_t size,size_t count,void* userdata) {
 }
 static int gpt6_alive(void* userdata,curl_off_t,curl_off_t,curl_off_t,curl_off_t){//上游迟迟不发首字时给客户端保活
     gpt6_ret* ans=(gpt6_ret*)userdata;
-    if(!ans->headsend||!ans->a||(ans->send&&ans->issse))return 0;//真实内容开始下发后不再保活
+    gpt6_req& req=ans->req;
+    if(!req.headsend||!req.a||(ans->send&&ans->issse))return 0;//真实内容开始下发后不再保活
     ll now=gpt6_now_ns();
-    if(now-ans->alive_ns<ans->headsend_interval*NANOSECONDS_PER_SECOND)return 0;
+    if(now-ans->alive_ns<req.headsend_interval*NANOSECONDS_PER_SECOND)return 0;
     ans->alive_ns=now;
     string s;
-    if(ans->headsend==1)s=(string)httpcode(200)+Hsse Hc0 Hclo "\r\n";
-    if(ans->headsend==1&&ans->issse&&ans->ca.find("\r\n\r\n")!=string::npos)ans->ca.erase(0,ans->ca.find("\r\n\r\n")+4);//上游的头已经进了ca但还没发，删掉防止发两个头
-    ans->headsend=2;
+    if(req.headsend==1)s=(string)httpcode(200)+Hsse Hc0 Hclo "\r\n";
+    if(req.headsend==1&&ans->issse&&ans->ca.find("\r\n\r\n")!=string::npos)ans->ca.erase(0,ans->ca.find("\r\n\r\n")+4);//上游的头已经进了ca但还没发，删掉防止发两个头
+    req.headsend=2;
     s+=": keep-alive\n\n";
-    http_send(ans->a,0,s.data(),s.size());
+    http_send(req.a,0,s.data(),s.size());
     return 0;
 }
 static bool gpt6_gzip(const string& input,string& output){
@@ -540,18 +543,13 @@ static void gpt6_responses_sum2rea(cppJSON& request){
         }
     }
 }
-gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON conf,const char* format,bool send_before_first,ll fakewant,bool hasmakecache,bool isauto,int headsend,int headsend_interval){
+gpt6_ret gpt6_work3(const gpt6_req& req){
+    const cppJSON& conf=req.conf;
+    const char *model=req.model,*format=req.format;
     if(conf["map"][model].IsString())model=conf["map"][model].a->valuestring;
-    gpt6_ret ans{};
-    ans.fakewant=fakewant*conf["fakewant"].valuedouble();
-    ans.isauto=isauto;
-    ans.headsend=headsend;
-    ans.headsend_interval=headsend_interval;
+    gpt6_ret ans{req};
     ans.alive_ns=gpt6_now_ns();
-    ans.hasmakecache=hasmakecache;
-    ans.send=send_before_first;
-    ans.a=a;
-    ans.format=format;
+    ans.send=req.send_before_first;
     ans.append=cppJSON("[]");
     // ans.start_ns=gpt6_now_ns();
     CURL* curl=curl_easy_init();
@@ -577,7 +575,7 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
     if(realf=="image")url+="/v1/images/generations";
     if(realf=="gemini")url=url+"/v1beta/models/"+model+":streamGenerateContent?alt=sse";
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
-    cppJSON u(message);
+    cppJSON u(req.message);
     u.erase("nit_web_provider");//自定义字段
     u.erase("keeptitle");//自定义字段
     if(conf["fmap"][format].IsString()){
@@ -630,7 +628,7 @@ gpt6_ret gpt6_work3(http_para* a,const char* message,const char* model,cppJSON c
     curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,60L);
     curl_easy_setopt(curl,CURLOPT_TIMEOUT,3600L);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
-    if(ans.headsend){
+    if(req.headsend){
         curl_easy_setopt(curl,CURLOPT_XFERINFOFUNCTION,gpt6_alive);
         curl_easy_setopt(curl,CURLOPT_XFERINFODATA,&ans);
         curl_easy_setopt(curl,CURLOPT_NOPROGRESS,0L);

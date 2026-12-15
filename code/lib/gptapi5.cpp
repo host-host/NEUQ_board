@@ -59,6 +59,24 @@ struct pro_ret{
     bool isauto,modelava;
     const char*saved;
 };
+struct core_struct{
+    http_para* a;
+    const char *format,*array_name;
+    user_* p=nullptr;
+    bool official=false,keeptitle=false;
+    cppJSON req,config;
+    string model;
+    pro_ret proret{};
+    pro_ret1 provider;
+    size_t provider_index=0;
+    char cachekey[44]{};
+    int want=0,headsend=0,headsend_interval=0;
+    long long startns_p=gpt6_now_ns(),startns=0;
+    gpt6_ret b{};
+    reslog rl{};
+    double cost=0,ori=0;
+    core_struct(http_para* http,const char* format,const char* array_name):a(http),format(format),array_name(array_name){}
+};
 static void mergeprice(cppJSON& price,const cppJSON& overrides){
     for(cppJSON i:overrides){
         string key=i.namestring();
@@ -156,40 +174,37 @@ void gpt5_apikey(http_para* a) {
     ans.insert_nocpy("selected_provider",selected);
     http_send_json(a,Hok Hjson Hc0,ans.val);
 }
-static void gpt5_log(user_* p,const string& model,const string& provider,gpt6_ret&b,bool isauto,bool isswitch,reslog* rl,double cost) {
-    reslog log;
-    reslog* item=&log;
-    memcpy(item,rl,sizeof(reslog));//rl已在gpt5_cost中清零
-    memcpy(item->model,model.data(),min(model.size(),sizeof(item->model)-1));
-    memcpy(item->provider,provider.data(),min(provider.size(),sizeof(item->provider)-1));
-    // item->used_tokens;在gpt5_cost中填充
-    // item->cachereturn;在gpt5_cost之后由缓存补偿填充
-    // item->multiply;在gpt5_cost中填充
-    item->time=time(0);
-    item->input=b.input;
-    item->output=b.output;
-    item->cache=b.cache;
-    item->makecache=b.makecache;
-    item->websearch=b.websearch;
-    item->makecache_1h=b.makecache_1h;
-    item->cost=cost;
-    item->start=b.start_ns;
-    item->first=b.first_ns;
-    item->last=b.last_ns;
-    item->end=b.end_ns;
-    // item->type;在gpt5_cost中填充
-    item->stable=b.stable;
-    // item->info;//gpt4_addlog中填充
-    item->costcache=b.costcache;
-    item->costmakecache=b.costmakecache;
-    item->costmakecache_1h=b.costmakecache_1h;
-    item->isauto=isauto;
-    item->finish_reason=b.finish_reason;
-    item->isswitch=isswitch;
-    // item->cachereturn_refund;在gpt5_cost之后由缓存补偿填充
-    // item->useage=useage;在gpt5_cost中填充
-    // item->inputm,outputm,cachem,makecachem,websearchm,makecache_1hm;在gpt5_cost中填充
-    gpt4_addlog(p->userid,item,b.info.c_str());
+void gpt5_log(core_struct& c) {
+    memcpy(c.rl.model,c.b.req.model,min(strlen(c.b.req.model),sizeof(c.rl.model)-1));
+    memcpy(c.rl.provider,c.provider.provider.data(),min(c.provider.provider.size(),sizeof(c.rl.provider)-1));
+    // c.rl.used_tokens;在gpt5_cost中填充
+    // c.rl.cachereturn;在gpt5_cost之后由缓存补偿填充
+    // c.rl.multiply;在gpt5_cost中填充
+    c.rl.time=time(0);
+    c.rl.input=c.b.input;
+    c.rl.output=c.b.output;
+    c.rl.cache=c.b.cache;
+    c.rl.makecache=c.b.makecache;
+    c.rl.websearch=c.b.websearch;
+    c.rl.makecache_1h=c.b.makecache_1h;
+    c.rl.cost=c.cost;
+    c.rl.start=c.b.start_ns;
+    c.rl.first=c.b.first_ns;
+    c.rl.last=c.b.last_ns;
+    c.rl.end=c.b.end_ns;
+    // c.rl.type;在gpt5_cost中填充
+    c.rl.stable=c.b.stable;
+    // c.rl.info;//gpt4_addlog中填充
+    c.rl.costcache=c.b.costcache;
+    c.rl.costmakecache=c.b.costmakecache;
+    c.rl.costmakecache_1h=c.b.costmakecache_1h;
+    c.rl.isauto=c.b.req.isauto;
+    c.rl.finish_reason=c.b.finish_reason;
+    c.rl.isswitch=!c.b.send;
+    // c.rl.cachereturn_refund;在gpt5_cost之后由缓存补偿填充
+    // c.rl.useage=useage;在gpt5_cost中填充
+    // c.rl.inputm,outputm,cachem,makecachem,websearchm,makecache_1hm;在gpt5_cost中填充
+    gpt4_addlog(c.p->userid,&c.rl,c.b.info.c_str());
 }
 void gpt5_resolve(http_para* a) {
     json_doc doc(a->get+a->n,a->m);
@@ -391,8 +406,8 @@ double gpt5_cost(gpt6_ret* usage,const cppJSON& price,reslog* rl) {//填充倍�
     if(format=="lengthdouble")return usage->input>price["length"].valuedouble()?f(usage,price["newprice"],mul,rl):f(usage,price,mul,rl);
     return 0;
 }
-void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,string&provider,bool isauto){
-    if(!ans||!ans->format||!ans->format[0])return;
+static void makelog(const core_struct& c){
+    if(!c.b.req.format||!c.b.req.format[0])return;
     long long now_ms=gpt6_now_ns()/1000000LL;
     time_t now=now_ms/1000;
     struct tm local_time;
@@ -406,46 +421,45 @@ void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,
     mkdir(directory.c_str(),0700);
     json_doc doc;
     json_mut log=doc.make_object();
-    log.insert("format",ans->format);
-    string append_text=ans->append.stringify_Unformatted();
+    log.insert("format",c.b.req.format);
+    string append_text=c.b.append.stringify_Unformatted();
     json_mut append=doc.parse(append_text.c_str());
     log.insert_nocpy("append",append);
-    log.insert("used_tokens",ans->used_tokens);
-    log.insert("input",ans->input);
-    log.insert("output",ans->output);
-    log.insert("cache",ans->cache);
-    log.insert("makecache",ans->makecache);
-    log.insert("makecache_1h",ans->makecache_1h);
-    log.insert("websearch",ans->websearch);
-    log.insert("costcache",ans->costcache);
-    log.insert("costmakecache",ans->costmakecache);
-    log.insert("costmakecache_1h",ans->costmakecache_1h);
-    log.insert("start",ans->start_ns);
-    log.insert("first",ans->first_ns);
-    log.insert("last",ans->last_ns);
-    log.insert("end",ans->end_ns);
-    log.insert("curlcode",ans->curlcode);
-    log.insert("upload_bytes",ans->upload_bytes);
-    log.insert("httpcode",ans->httpcode);
-    log.insert("issse",ans->issse);
-    log.insert("response_id",ans->response_id.c_str());
-    log.insert("model",model);
-    log.insert("user",name);
-    log.insert("provider",provider.c_str());
-    log.insert("stable",ans->stable);
-    log.insert_nocpy("req",doc.parse(message));
-    log.insert_nocpy("res_header",doc.make_nocpy(ans->header.data(),ans->header.size()));
-    json_doc bo(ans->body.data(),ans->body.size());
+    log.insert("used_tokens",c.b.used_tokens);
+    log.insert("input",c.b.input);
+    log.insert("output",c.b.output);
+    log.insert("cache",c.b.cache);
+    log.insert("makecache",c.b.makecache);
+    log.insert("makecache_1h",c.b.makecache_1h);
+    log.insert("websearch",c.b.websearch);
+    log.insert("costcache",c.b.costcache);
+    log.insert("costmakecache",c.b.costmakecache);
+    log.insert("costmakecache_1h",c.b.costmakecache_1h);
+    log.insert("start",c.b.start_ns);
+    log.insert("first",c.b.first_ns);
+    log.insert("last",c.b.last_ns);
+    log.insert("end",c.b.end_ns);
+    log.insert("curlcode",c.b.curlcode);
+    log.insert("upload_bytes",c.b.upload_bytes);
+    log.insert("httpcode",c.b.httpcode);
+    log.insert("issse",c.b.issse);
+    log.insert("response_id",c.b.response_id.c_str());
+    log.insert("model",c.b.req.model);
+    log.insert("user",c.p->name);
+    log.insert("provider",c.provider.provider.c_str());
+    log.insert("stable",c.b.stable);
+    log.insert_nocpy("req",doc.parse(c.b.req.message));
+    log.insert_nocpy("res_header",doc.make_nocpy(c.b.header.data(),c.b.header.size()));
+    json_doc bo(c.b.body.data(),c.b.body.size());
     if(bo)log.insert_nocpy("res_body",(json_mut)bo);
     else{
         json_mut lines=doc.make_array();
-        const string& body=ans->body;
         size_t end;
-        for(size_t start=0;start<body.size();start=end+1){
-            end=body.find('\n',start);
-            if(end==string::npos)end=body.size();
+        for(size_t start=0;start<c.b.body.size();start=end+1){
+            end=c.b.body.find('\n',start);
+            if(end==string::npos)end=c.b.body.size();
             size_t line_len=end-start;
-            const char* line=body.data()+start;
+            const char* line=c.b.body.data()+start;
             if(line_len&&line[line_len-1]=='\r')line_len--;
             if(line_len==0)continue;
             if(line_len>5&&memcmp(line,"data:",5)==0){
@@ -459,7 +473,7 @@ void makelog(gpt6_ret*ans,const char* model,const char* message,const char*name,
         }
         log.insert_nocpy("res_body",lines);
     }
-    // log.insert_nocpy("res_body",doc.make(ans->body.data(),ans->body.size()));
+    // log.insert_nocpy("res_body",doc.make(c.b.body.data(),c.b.body.size()));
     FILE* fout=fopen((filename+".json").c_str(),"wx");
     for(int index=1;!fout&&errno==EEXIST;index++)fout=fopen((filename+"_"+to_string(index)+".json").c_str(),"wx");
     if(fout){
@@ -482,132 +496,141 @@ string gpt5_request_key(http_para* a) {
 struct cache_entry{
     long long time,cache;
 };
-int gpt5_cache_want(user_* p,const char* format,const string& model,const cppJSON& req,const char* array_name,char st[44]){
-    cppJSON arr=req[array_name];
+static int gpt5_cache_want(core_struct& c){
+    cppJSON arr=c.req[c.array_name];
     if(!arr.IsArray())return 0;
-    string head=(string)p->userid+format+"\n"+model;
+    string head=(string)c.p->userid+c.format+"\n"+c.model;
     for(const char* field:{"tools","system","instructions","systemInstruction"}){
-        cppJSON v=req[field];
-        if(v.a)head+=(string)"\n"+field+"="+my_format(v,format,0).stringify_Unformatted();
+        cppJSON v=c.req[field];
+        if(v.a)head+=(string)"\n"+field+"="+my_format(v,c.format,0).stringify_Unformatted();
     }
-    mylib_sha256(head.data(),head.size(),st);
+    mylib_sha256(head.data(),head.size(),c.cachekey);
     int want=0;
     time_t now=time(0);
     for(cppJSON msg:arr){
-        string s=st+my_format(msg,format,1).stringify_Unformatted();
-        mylib_sha256(s.data(),s.size(),st);
-        cache_entry* e=(cache_entry*)ndb2_got(cache_db,st,0);
+        string s=c.cachekey+my_format(msg,c.format,1).stringify_Unformatted();
+        mylib_sha256(s.data(),s.size(),c.cachekey);
+        cache_entry* e=(cache_entry*)ndb2_got(cache_db,c.cachekey,0);
         if(e&&now<=e->time)want=e->cache;
     }
     return want;
 }
 void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
-    long long startns_p=gpt6_now_ns();
+    string requested_provider;
+    core_struct c(a,format,array_name);
     if(a->m>128*1024*1024)return ERROR(H400,"请求体太长了");
     string key=gpt5_request_key(a);
-    user_* p=getuser_by_apikey(key.c_str());
-    if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    bool official=!memcmp(p->apikey2,key.c_str()+3,28);
-    if(!official&&memcmp(p->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    cppJSON req(a->get+a->n),config=cppJSON::from_file(CONFIG),providers=cppJSON::from_file(PROVIDER_CONFIG);
-    string model=gpt6_request_model(a,req,format);
-    if(!config["model"].has(model))return ERROR(H400,"Model not found or provider error.");
+    c.p=getuser_by_apikey(key.c_str());
+    if(!c.p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
+    c.official=!memcmp(c.p->apikey2,key.c_str()+3,28);
+    if(!c.official&&memcmp(c.p->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
+    c.req=cppJSON(a->get+a->n);
+    c.config=cppJSON::from_file(CONFIG);
+    cppJSON providers=cppJSON::from_file(PROVIDER_CONFIG);
+    c.model=gpt6_request_model(a,c.req,format);
+    if(!c.config["model"].has(c.model))return ERROR(H400,"Model not found or provider error.");
     if(!providers.IsObject())return ERROR(H500,"can not read gpt2.json.");
-    config.insert("provider",std::move(providers));
-    cppJSON tmpcheck=config["model"][model]["format"];
+    c.config.insert("provider",std::move(providers));
+    cppJSON tmpcheck=c.config["model"][c.model]["format"];
     if(tmpcheck&&!tmpcheck.has(format)){
-        string b=(string)"{\"error\":{\"message\":\"模型 "+model +" 不支持 "+format+ " 格式\"}}";
+        string b=(string)"{\"error\":{\"message\":\"模型 "+c.model +" 不支持 "+format+ " 格式\"}}";
         return http_send(a,H400 Hc0 Hjson,b.c_str(),b.size());
     }
-    pro_ret proret;
-    bool keeptitle=req["keeptitle"]==true;
-    string provider=official?config["model"][model]["of"]:req["nit_web_provider"].valuestring();
-    if(!provider.empty())proret=gotprovider(p,config,model,provider.c_str());
-    else proret=gotprovider(p,config,model);
-    if(official&&(proret.providers.empty()||provider.empty()||provider=="auto"))return ERROR(H400,"该模型无官渠可用");
-    if(proret.providers.empty())return proret.modelava?ERROR(H400,"你选择的渠道已失效，请选择其他渠道"):ERROR(H400,"Model not found.");
-    if(p->token_used>=p->token_limit)return ERROR(H400,"余额不足，访问 https://www.neuqboard.cn/token 获取更多信息");
-    gpt6_ret b;
-    long long startns=0;
-    char cachekey[44]={0};
-    int want=proret.isauto?gpt5_cache_want(p,format,model,req,array_name,cachekey):0;//只有auto渠道fake缓存
-    int headsend_interval=config.has("headsend_interval")?(int)config["headsend_interval"].valuedouble():30;//0表示关闭
-    bool pre_issse=req["stream"]==true||strcmp(format,"gemini")==0;//gemini只接流式端点
-    int headsend=proret.isauto&&pre_issse&&headsend_interval>0;//只对auto渠道的流式请求保活
-    for(int k=0;k<(int)proret.providers.size();k++){
-        string& provider=proret.providers[k].provider;
-        bool isauto=proret.isauto,last=k+1==(int)proret.providers.size();
-        b=gpt6_work3(a,a->get+a->n,model.c_str(),config["provider"][provider],format,last,want,config["model"][model]["price"].has("makecache"),isauto,headsend,headsend_interval);
-        headsend=b.headsend;
-        b.start_ns=startns_p;
-        startns_p=b.end_ns;
-        if((b.stable==0||config["file"]==true)&&!official)makelog(&b,model.c_str(),a->get+a->n,p->name,provider,isauto);//写入日志文件
-        if(!b.send){
-            if(!startns)startns=b.start_ns;
-            if(b.end_ns-startns>(135)*1000000000ll){//2分钟后就不再重试渠道了
-                b.send=1;
-                gpt6_flush(&b);
+    c.keeptitle=c.req["keeptitle"]==true;
+    requested_provider=c.official?c.config["model"][c.model]["of"]:c.req["nit_web_provider"].valuestring();
+    c.proret=gotprovider(c.p,c.config,c.model,requested_provider.empty()?nullptr:requested_provider.c_str());
+    if(c.official&&(c.proret.providers.empty()||requested_provider.empty()||requested_provider=="auto"))return ERROR(H400,"该模型无官渠可用");
+    if(c.proret.providers.empty())return c.proret.modelava?ERROR(H400,"你选择的渠道已失效，请选择其他渠道"):ERROR(H400,"Model not found.");
+    if(c.p->token_used>=c.p->token_limit)return ERROR(H400,"余额不足，访问 https://www.neuqboard.cn/token 获取更多信息");
+    c.want=c.proret.isauto?gpt5_cache_want(c):0;//只有auto渠道fake缓存
+    c.headsend_interval=c.config.has("headsend_interval")?(int)c.config["headsend_interval"].valuedouble():30;//0表示关闭
+    bool pre_issse=c.req["stream"]==true||strcmp(format,"gemini")==0;//gemini只接流式端点
+    c.headsend=c.proret.isauto&&pre_issse&&c.headsend_interval>0;//只对auto渠道的流式请求保活
+    for(;c.provider_index<c.proret.providers.size();c.provider_index++){
+        c.provider=std::move(c.proret.providers[c.provider_index]);
+        gpt6_req request{};
+        request.a=a;
+        request.message=a->get+a->n;
+        request.model=c.model.c_str();
+        request.conf=c.config["provider"][c.provider.provider];
+        request.format=format;
+        request.send_before_first=c.provider_index+1==c.proret.providers.size();
+        request.fakewant=c.want;
+        request.hasmakecache=c.config["model"][c.model]["price"].has("makecache");
+        request.isauto=c.proret.isauto;
+        request.headsend=c.headsend;
+        request.headsend_interval=c.headsend_interval;
+        c.b=gpt6_work3(request);
+        c.headsend=c.b.req.headsend;
+        c.b.start_ns=c.startns_p;
+        c.startns_p=c.b.end_ns;
+        if((c.b.stable==0||c.config["file"]==true)&&!c.official)makelog(c);//写入日志文件
+        if(!c.b.send){
+            if(!c.startns)c.startns=c.b.start_ns;
+            if(c.b.end_ns-c.startns>(135)*1000000000ll){//2分钟后就不再重试渠道了
+                c.b.send=1;
+                gpt6_flush(&c.b);
             }
         }
-        if(!keeptitle&&b.send){//网页端阻塞到标题创建完成
+        if(!c.keeptitle&&c.b.send){//网页端阻塞到标题创建完成
             close(a->cl);
             a->cl=0;
         }
-        reslog rl;
-        int tmpcache=b.cache,tmpmakecache=b.makecache,tmpmakecache_1h=b.makecache_1h;
-        b.cache=b.costcache;
-        b.makecache=b.costmakecache;
-        b.makecache_1h=b.costmakecache_1h;
-        double cost=gpt5_cost(&b,proret.providers[k].cost,&rl);//成本
-        b.cache=tmpcache;
-        b.makecache=tmpmakecache;
-        b.makecache_1h=tmpmakecache_1h;
-        double ori=gpt5_cost(&b,config["model"][model]["price"],&rl);//原价
-        gpt5_cost(&b,proret.providers[k].price,&rl);//售价
-        if(b.send==0)rl.useage=0;//渠道炸了，不收费
-        ADD(&p->token_used,rl.useage);//加入用量
-        gpt4_adduseage(p->userid,model.c_str(),strcmp(format,"image")==0?0:b.used_tokens,rl.useage);
-        if(b.stable<2||b.stable>=1000)gpt4_addstable((model+"_"+provider).c_str(),b.stable==1,&b,ori,cost,rl.useage);//稳定性统计
-        gpt5_log(p,model,provider,b,isauto,!b.send,&rl,cost);//写入个人日志
-        // if(b.send&&b.stable==1)autotest_userok(model.c_str(),provider.c_str());//自动测试顺延
-        if(b.send){
-            int l=b.makecache?b.makecache+b.cache:b.input-26;
-            ll t=time(0),td=model.substr(0,6)=="claude"?5*60:30*60;
-            if(b.makecache_1h){
-                l=b.makecache_1h+b.cache;
+        int tmpcache=c.b.cache,tmpmakecache=c.b.makecache,tmpmakecache_1h=c.b.makecache_1h;
+        c.b.cache=c.b.costcache;
+        c.b.makecache=c.b.costmakecache;
+        c.b.makecache_1h=c.b.costmakecache_1h;
+        c.cost=gpt5_cost(&c.b,c.provider.cost,&c.rl);//成本
+        c.b.cache=tmpcache;
+        c.b.makecache=tmpmakecache;
+        c.b.makecache_1h=tmpmakecache_1h;
+        c.ori=gpt5_cost(&c.b,c.config["model"][c.model]["price"],&c.rl);//原价
+        gpt5_cost(&c.b,c.provider.price,&c.rl);//售价
+        if(c.b.send==0)c.rl.useage=0;//渠道炸了，不收费
+        ADD(&c.p->token_used,c.rl.useage);//加入用量
+        gpt4_adduseage(c.p->userid,c.model.c_str(),strcmp(format,"image")==0?0:c.b.used_tokens,c.rl.useage);
+        if(c.b.stable<2||c.b.stable>=1000)gpt4_addstable((c.model+"_"+c.provider.provider).c_str(),c.b.stable==1,&c.b,c.ori,c.cost,c.rl.useage);//稳定性统计
+        gpt5_log(c);//写入个人日志
+        // if(c.b.send&&c.b.stable==1)autotest_userok(c.model.c_str(),c.provider.provider.c_str());//自动测试顺延
+        if(c.b.send){
+            int l=c.b.makecache?c.b.makecache+c.b.cache:c.b.input-26;
+            ll t=time(0),td=c.model.substr(0,6)=="claude"?5*60:30*60;
+            if(c.b.makecache_1h){
+                l=c.b.makecache_1h+c.b.cache;
                 td=60*60;
             }
             if(l<1024)l=0;//最低缓存长度1024
             if(l){
-                cache_entry* e=(cache_entry*)ndb2_got(cache_db,cachekey,sizeof(cache_entry));
+                cache_entry* e=(cache_entry*)ndb2_got(cache_db,c.cachekey,sizeof(cache_entry));
                 if(e){
                     e->cache=l;
                     e->time=t+td;
                 }
             }
-            if(isauto)if(b.stable<2||b.stable>=1000)gpt4_addstable((model+"_auto").c_str(),b.stable==1,&b,ori,cost,rl.useage);//稳定性统计auto
+            if(c.proret.isauto)if(c.b.stable<2||c.b.stable>=1000)gpt4_addstable((c.model+"_auto").c_str(),c.b.stable==1,&c.b,c.ori,c.cost,c.rl.useage);//稳定性统计auto
             break;
         }
     }
-    if(config["nohistory"]==true)return;//可以在配置文件里不让进历史记录（磁盘要满了的临时处理方法）
-    if(!array_name||official)return;//image 不进历史记录功能
-    cppJSON input=req[array_name].clone();
-    req.clear();//内存优化
+    if(c.config["nohistory"]==true)return;//可以在配置文件里不让进历史记录（磁盘要满了的临时处理方法）
+    if(!array_name||c.official)return;//image 不进历史记录功能
+    cppJSON input=c.req[array_name].clone();
+    c.req.clear();//内存优化
     cppJSON oldinput=my_format(input,format);
     free(a->get);
+    c.b.req.message=nullptr;
     a->get=0;//内存优化
-    string().swap(b.body);
-    string().swap(b.bodydelta);
-    string().swap(b.ca);//内存优化
-    for(auto i:b.append)input.push_back(i);
+    string().swap(c.b.body);
+    string().swap(c.b.bodydelta);
+    string().swap(c.b.ca);//内存优化
+    for(auto i:c.b.append)input.push_back(i);
     char con_id[32]={0},newhash[44],hash[44];
     {
-        string new_input=(string)"new_input_"+p->userid+my_format(input,format).stringify_Unformatted();
+        string new_input=(string)"new_input_"+c.p->userid+my_format(input,format).stringify_Unformatted();
         mylib_sha256(new_input.c_str(),new_input.length(),newhash);
     }//内存优化
     string inp=input.stringify_Unformatted();
     for(int i=1;i<=50&&oldinput.a&&oldinput.a->child;i++){
-        string s=(string)"new_input_"+p->userid+oldinput.stringify_Unformatted();
+        string s=(string)"new_input_"+c.p->userid+oldinput.stringify_Unformatted();
         mylib_sha256(s.c_str(),s.length(),hash);
         content* cont=(content*)ndb2_got(content_db,(char*)ndb2_got(index_db,hash,0),0);
         if(cont&&!strcmp(cont->format,format)&&!strcmp(cont->hash,hash)){
@@ -622,7 +645,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
             cont->updatetime=time(0);
             memcpy(cont->content,inp.c_str(),inp.length()+1);
             char tmp[48];
-            if(!b.response_id.empty())insert2index_db(stringshatmp(tmp,"response_id_"+b.response_id),cont->con_id);
+            if(!c.b.response_id.empty())insert2index_db(stringshatmp(tmp,"response_id_"+c.b.response_id),cont->con_id);
             insert2index_db(newhash,cont->con_id);
             UNLOCK(cont->isusing);
             return;
@@ -633,27 +656,27 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     content*con=(content*)ndb2_got(content_db,con_id,sizeof(content)+inp.length()+10);
     if(!con)exit(283);//DB error!
     memset(con,0,sizeof(content));
-    memcpy(con->ownerid,p->userid,8);
-    memcpy(con->ownername,p->name,min(strlen(p->name),sizeof(con->ownername)-1));
+    memcpy(con->ownerid,c.p->userid,8);
+    memcpy(con->ownername,c.p->name,min(strlen(c.p->name),sizeof(con->ownername)-1));
     con->createtime=con->updatetime=time(0);
     memcpy(con->format,format,min(strlen(format),sizeof(con->format)-1));
     memcpy(con->con_id,con_id,strlen(con_id));
     memcpy(con->hash,newhash,44);
     memcpy(con->content,inp.c_str(),inp.length()+1);
-    history* h=(history*)ndb2_got(history_db,p->userid,0);
+    history* h=(history*)ndb2_got(history_db,c.p->userid,0);
     int n=h?h->n+1:1;
-    h=(history*)ndb2_got(history_db,p->userid,sizeof(history)+32*n);
+    h=(history*)ndb2_got(history_db,c.p->userid,sizeof(history)+32*n);
     if(h){
         h->n=n;
-        if(n==1)memcpy(h->user_id,p->userid,8);
+        if(n==1)memcpy(h->user_id,c.p->userid,8);
         memcpy(h->con_id[n-1],con_id,32);
     }
     char tmppp[48];
-    if(!b.response_id.empty())insert2index_db(stringshatmp(tmppp,"response_id_"+b.response_id),con_id);
+    if(!c.b.response_id.empty())insert2index_db(stringshatmp(tmppp,"response_id_"+c.b.response_id),con_id);
     insert2index_db(newhash,con_id);
-    if(b.used_tokens<=0||(b.append.IsArray()&&b.append.size()==0))return;
+    if(c.b.used_tokens<=0||(c.b.append.IsArray()&&c.b.append.size()==0))return;
     char title[64]={0};
-    maketitle(title,b.append.stringify_Unformatted(),config["title"]);
+    maketitle(title,c.b.append.stringify_Unformatted(),c.config["title"]);
     con=(content*)ndb2_got(content_db,con_id,0);
     if(con&&!con->name[0]&&title[0])memcpy(con->name,title,strlen(title)+1);
 }

@@ -55,8 +55,14 @@ static void test(const string& model,const string& provider,const char* name,jso
     long long start=gpt6_now_ns();
     char* message=req.stringify();
     if(!message)return;
-    gpt6_ret result=gpt6_work3(0,message,model.c_str(),conf,format);
+    gpt6_req request{};
+    request.message=message;
+    request.model=model.c_str();
+    request.conf=conf;
+    request.format=format;
+    gpt6_ret result=gpt6_work3(request);
     free(message);
+    result.req.message=request.message=nullptr;
     rec.insert_nocpy("time",(long long)time(0));
     rec.insert_nocpy("model",model.c_str());
     rec.insert_nocpy("provider",provider.c_str());
