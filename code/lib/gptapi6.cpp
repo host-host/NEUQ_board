@@ -474,58 +474,60 @@ static bool gpt6_gzip(const string& input,string& output){
     }
     return true;
 }
-static void gpt6_chat_res2recon(cppJSON& request){
+static void gpt6_chat_res2recon(json_mut request){
     if(!request["messages"].IsArray())return;
-    for(cppJSON item:request["messages"]){
+    for(json_arr_iter messages(request["messages"]);messages.next();){
+        json_mut item=messages.value();
         if(item.has("tool_calls")&&!item.has("reasoning_content"))item.insert("reasoning_content","");
     }
 }
-static bool gpt6_responses_reasoning(cppJSON item){
-    cppJSON content=item["content"];
+static bool gpt6_responses_reasoning(json_mut item){
+    json_mut content=item["content"];
     if(content&&!content.IsNull()&&!content.IsArray())return false;
-    for(cppJSON part:content)if(part["type"]=="reasoning_text"&&!part["text"].valuestring().empty())return true;
+    for(json_arr_iter parts(content);parts.next();)if(parts.value()["type"]=="reasoning_text"&&*parts.value()["text"].valuestring())return true;
     if(!item["summary"].IsArray())return false;
-    cppJSON converted=content.IsArray()?content.clone():cppJSON("[]"),remaining("[]");
+    json_doc& doc=*item.f;
+    json_mut converted=content.IsArray()?content:doc.make_array();
     bool changed=false;
-    for(cppJSON part:item["summary"]){
-        if(part["type"]=="summary_text"&&!part["text"].valuestring().empty()){
-            cppJSON text("{\"type\":\"reasoning_text\"}");
-            text.insert("text",part["text"].valuestring());
-            converted.push_back(std::move(text));
+    for(json_arr_iter parts(item["summary"]);parts.next();){
+        json_mut part=parts.value();
+        if(part["type"]=="summary_text"&&*part["text"].valuestring()){
+            json_mut text=doc.make_object();
+            text.insert_nocpy("type","reasoning_text");
+            text.insert("text",part["text"]);
+            converted.push_back_nocpy(text);
+            parts.erase();
             changed=true;
-        }else remaining.push_back(part.clone());
+        }
     }
-    if(!changed)return false;
-    item.insert("content",std::move(converted));
-    item.insert("summary",std::move(remaining));
-    return true;
+    if(changed&&!content.IsArray())item.put_nocpy("content",converted);
+    return changed;
 }
-static void gpt6_responses_sum2rea(cppJSON& request){
-    cppJSON input=request["input"],empty_reasoning;
+static void gpt6_responses_sum2rea(json_mut request){
+    json_doc& doc=*request.f;
+    json_mut input=request["input"],empty_reasoning{nullptr,&doc};
     if(!input.IsArray())return;
     bool has_reasoning=false,in_tool_calls=false;
     int index=-1,msg_index=-1;//msg_index：本轮首条assistant消息的位置，推理必须排在它前面
-    for(cppJSON item:input){
+    for(json_arr_iter items(input);items.next();){
+        json_mut item=items.value();
         ++index;
-        string type=item["type"];
+        string type=item["type"].valuestring();
         if(type=="function_call"||type=="custom_tool_call"){
             if(!in_tool_calls&&!has_reasoning){
-                cppJSON content("[{\"type\":\"reasoning_text\",\"text\":\"tool call\"}]");
+                json_mut content=doc.parse("[{\"type\":\"reasoning_text\",\"text\":\"tool call\"}]");
                 if(empty_reasoning){
-                    if(empty_reasoning["content"].IsArray())empty_reasoning["content"].push_back(content[0]);
-                    else empty_reasoning.insert("content",std::move(content));
+                    if(empty_reasoning["content"].IsArray())empty_reasoning["content"].push_back_nocpy(content.pop_front());
+                    else empty_reasoning.put_nocpy("content",content);
                 }else{
-                    cppJSON reasoning("{\"type\":\"reasoning\",\"summary\":[]}");
-                    reasoning.insert("content",std::move(content));
-                    if(cJSON_InsertItemInArray(input.a,msg_index>=0?msg_index:index,reasoning.a)){
-                        reasoning.a=nullptr;
-                        ++index;
-                    }
+                    json_mut reasoning=doc.parse("{\"type\":\"reasoning\",\"summary\":[]}");
+                    reasoning.insert_nocpy("content",content);
+                    if(yyjson_mut_arr_insert(input.val,reasoning.val,msg_index>=0?msg_index:index))++index;
                 }
             }
             in_tool_calls=true;
             has_reasoning=false;
-            empty_reasoning=cppJSON();
+            empty_reasoning=json_mut{nullptr,&doc};
             msg_index=-1;
         }else{
             in_tool_calls=false;
@@ -537,7 +539,7 @@ static void gpt6_responses_sum2rea(cppJSON& request){
                 if(msg_index<0&&!has_reasoning)msg_index=index;
             }else{
                 has_reasoning=false;
-                empty_reasoning=cppJSON();
+                empty_reasoning=json_mut{nullptr,&doc};
                 msg_index=-1;
             }
         }
@@ -575,7 +577,8 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
     if(realf=="image")url+="/v1/images/generations";
     if(realf=="gemini")url=url+"/v1beta/models/"+model+":streamGenerateContent?alt=sse";
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
-    cppJSON u(req.message);
+    json_doc doc(req.message,0);
+    json_mut u=doc;
     u.erase("nit_web_provider");//自定义字段
     u.erase("keeptitle");//自定义字段
     if(conf["fmap"][format].IsString()){
@@ -600,16 +603,19 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
             ans.change_response=responses2completions_response;
         }
     }
-    for(auto i:conf["append"])u.insert(i.a->string,i);//执行消息内容追加
+    if(conf["append"].IsObject()){
+        json_mut extra=doc.parse(conf["append"].stringify_Unformatted());
+        for(json_obj_iter fields(extra);fields.next();)u.put(fields.key().valuestring(),fields.value());
+    }
     if(realf=="completions"&&conf["responses_sum2rea"]==true)gpt6_chat_res2recon(u);
     if(realf=="responses"&&conf["responses_sum2rea"]==true)gpt6_responses_sum2rea(u);//deepseek特例，需要 return the reasoning_content
     if(realf=="completions"&&u["stream"]==true){
-        if(!u["stream_options"].IsObject())u.insert("stream_options",cppJSON("{}"));
-        u["stream_options"].insert("include_usage",true);
+        if(!u["stream_options"].IsObject())u.put_nocpy("stream_options",doc.make_object());
+        u["stream_options"].put_nocpy("include_usage",true);
     }
-    if(realf!="gemini")u["model"]=model;//执行名字map映射
-    mm=u.stringify_Unformatted();
-    u.clear();//提前释放，防止内存爆
+    if(realf!="gemini")u["model"].replace(model);//执行名字map映射
+    mm=u.stringify_string();
+    doc.clear();//提前释放，防止内存爆
     if(conf["gzip"]==true){
         string compressed;
         if(gpt6_gzip(mm,compressed)){

@@ -29,29 +29,29 @@ yyjson_mut_val *json_copy_const(yyjson_mut_doc *mdoc,const yyjson_doc *doc,const
     return root;
 }
 
-yyjson_mut_val *json_parse_mut(yyjson_mut_doc *mdoc,const char *data,yyjson_read_flag flag){
+yyjson_mut_val *json_parse_mut(yyjson_mut_doc *mdoc,const char *data,size_t len,yyjson_read_flag flag){
     if(!data)return 0;
-    yyjson_doc *parsed=yyjson_read(data,strlen(data),flag);
+    yyjson_doc *parsed=yyjson_read(data,len,flag);
     yyjson_mut_val *root=yyjson_val_mut_copy(mdoc,yyjson_doc_get_root(parsed));
     yyjson_doc_free(parsed);
     return root;
 }
 
-bool json_const_has(const yyjson_val *val,const char *key){
-    if(yyjson_is_obj(val))return yyjson_obj_get(val,key)!=0;
+bool json_const_has(const yyjson_val *val,const char *key,size_t len){
+    if(yyjson_is_obj(val))return yyjson_obj_getn(val,key,len)!=0;
     if(!yyjson_is_arr(val))return 0;
     size_t idx,max;
     yyjson_val *item;
-    yyjson_arr_foreach(val,idx,max,item)if(yyjson_equals_str(item,key))return 1;
+    yyjson_arr_foreach(val,idx,max,item)if(yyjson_equals_strn(item,key,len))return 1;
     return 0;
 }
 
-bool json_mut_has(const yyjson_mut_val *val,const char *key){
-    if(yyjson_mut_is_obj(val))return yyjson_mut_obj_get(val,key)!=0;
+bool json_mut_has(const yyjson_mut_val *val,const char *key,size_t len){
+    if(yyjson_mut_is_obj(val))return yyjson_mut_obj_getn(val,key,len)!=0;
     if(!yyjson_mut_is_arr(val))return 0;
     size_t idx,max;
     yyjson_mut_val *item;
-    yyjson_mut_arr_foreach(val,idx,max,item)if(yyjson_mut_equals_str(item,key))return 1;
+    yyjson_mut_arr_foreach(val,idx,max,item)if(yyjson_mut_equals_strn(item,key,len))return 1;
     return 0;
 }
 
