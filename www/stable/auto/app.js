@@ -48,7 +48,18 @@
     }
 
     function replyText(append) {
-        const texts = (Array.isArray(append) ? append : []).map(item => item?.content).filter(text => typeof text === 'string');
+        const texts = [], finals = [];
+        for (const item of Array.isArray(append) ? append : []) {
+            if (typeof item?.content === 'string') {
+                texts.push(item.content);
+                continue;
+            }
+            if (item?.type !== 'message' || (item.role && item.role !== 'assistant') || item.phase === 'commentary' || !Array.isArray(item.content)) continue;
+            const text = item.content.filter(part => part?.type === 'output_text' && typeof part.text === 'string')
+                .map(part => part.text).join('');
+            if (text.trim()) (item.phase === 'final_answer' ? finals : texts).push(text);
+        }
+        if (finals.length) return finals.join('\n');
         return texts.length ? texts.join('\n') : JSON.stringify(append, null, 2);
     }
 
