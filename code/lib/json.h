@@ -30,6 +30,7 @@ struct json_doc {
         doc=yyjson_read_file(path,READFLAG,0,0);
         mdoc=yyjson_mut_doc_new(0);
     }
+    explicit json_doc(const json_mut& value);
     json_doc(const json_doc&)=delete;
     json_doc& operator=(const json_doc&)=delete;
     yyjson_inline json_const operator[](const char *key) const;
@@ -455,6 +456,9 @@ struct json_arr_iter<json_const> {
 };
 explicit json_arr_iter(const json_const&) -> json_arr_iter<json_const>;
 
+yyjson_inline json_doc::json_doc(const json_mut& value):json_doc(){
+    doc=yyjson_mut_val_imut_copy(value.val,0);
+}
 yyjson_inline json_const json_doc::operator[](const char *key) const {
     return {yyjson_obj_get(yyjson_doc_get_root(doc),key),(json_doc*)(this)};
 }

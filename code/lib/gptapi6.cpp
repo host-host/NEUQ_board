@@ -629,8 +629,8 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
     if(realf=="image")url+="/v1/images/generations";
     if(realf=="gemini")url=url+"/v1beta/models/"+model+":streamGenerateContent?alt=sse";
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
-    json_doc doc(req.message,0);
-    json_mut u=doc;
+    json_doc doc;
+    json_mut u=doc.make(req.message);
     u.erase("nit_web_provider");//自定义字段
     u.erase("keeptitle");//自定义字段
     if(conf["fmap"][format].IsString()){

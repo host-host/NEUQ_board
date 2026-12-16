@@ -52,15 +52,12 @@ static void test(const string& model,const string& provider,const char* name,jso
     const char* format=question["format"].valuestring();
     if(!*format)format="completions";
     long long start=gpt6_now_ns();
-    char* message=req.stringify();
+    json_doc message(req);
     if(!message)return;
-    gpt6_req request{conf};
-    request.message=message;
+    gpt6_req request{conf,message};
     request.model=model.c_str();
     request.format=format;
     gpt6_ret result=gpt6_work3(request);
-    free(message);
-    result.req.message=request.message=nullptr;
     rec.insert_nocpy("time",(long long)time(0));
     rec.insert_nocpy("model",model.c_str());
     rec.insert_nocpy("provider",provider.c_str());

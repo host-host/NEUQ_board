@@ -61,8 +61,9 @@ struct pro_ret{
 struct core_struct{
     http_para* a;
     const char *format,*array_name;
-    user_* p=nullptr;
-    bool official=false,keeptitle=false;
+    user_* p;
+    bool official,keeptitle=false;
+    long long startns_p=gpt6_now_ns(),startns=0;
     json_doc req,config,providers;
     string model;
     pro_ret proret{};
@@ -70,11 +71,12 @@ struct core_struct{
     size_t provider_index=0;
     char cachekey[44]{};
     int want=0,headsend=0,headsend_interval=0;
-    long long startns_p=gpt6_now_ns(),startns=0;
-    gpt6_ret b{{providers}};
+    gpt6_ret b{{providers,req}};
     reslog rl{};
     double cost=0,ori=0;
-    core_struct(http_para* http,const char* format,const char* array_name):a(http),format(format),array_name(array_name){}
+    core_struct(http_para* http,const char* format,const char* array_name,user_* user,bool official):
+        a(http),format(format),array_name(array_name),p(user),official(official),
+        req(http->get+http->n,http->m,READFLAG|YYJSON_READ_INSITU),config(CONFIG),providers(PROVIDER_CONFIG){}
 };
 static void mergeprice(json_mut price,json_const overrides){
     for(json_obj_iter i(overrides);i.next();){
@@ -450,7 +452,7 @@ static void makelog(const core_struct& c){
     log.insert("user",c.p->name);
     log.insert("provider",c.provider.provider.c_str());
     log.insert("stable",c.b.stable);
-    log.insert_nocpy("req",doc.parse(c.b.req.message));
+    log.insert("req",c.req);
     log.insert_nocpy("res_header",doc.make_nocpy(c.b.header.data(),c.b.header.size()));
     json_doc bo(c.b.body.data(),c.b.body.size());
     if(bo)log.insert_nocpy("res_body",(json_mut)bo);
@@ -523,16 +525,13 @@ static int gpt5_cache_want(core_struct& c){
 }
 void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     string requested_provider;
-    core_struct c(a,format,array_name);
     if(a->m>128*1024*1024)return ERROR(H400,"请求体太长了");
     string key=gpt5_request_key(a);
-    c.p=getuser_by_apikey(key.c_str());
-    if(!c.p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    c.official=!memcmp(c.p->apikey2,key.c_str()+3,28);
-    if(!c.official&&memcmp(c.p->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    c.req.doc=yyjson_read(a->get+a->n,a->m,READFLAG);
-    c.config.doc=yyjson_read_file(CONFIG,READFLAG,0,0);
-    c.providers.doc=yyjson_read_file(PROVIDER_CONFIG,READFLAG,0,0);
+    user_* user=getuser_by_apikey(key.c_str());
+    if(!user)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
+    bool official=!memcmp(user->apikey2,key.c_str()+3,28);
+    if(!official&&memcmp(user->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
+    core_struct c(a,format,array_name,user,official);
     json_const providers=c.providers;
     c.model=gpt6_request_model(a,c.req,format);
     if(!c.config["model"].has(c.model))return ERROR(H400,"Model not found or provider error.");
@@ -554,9 +553,8 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     c.headsend=c.proret.isauto&&pre_issse&&c.headsend_interval>0;//只对auto渠道的流式请求保活
     for(;c.provider_index<c.proret.providers.size();c.provider_index++){
         c.provider=std::move(c.proret.providers[c.provider_index]);
-        gpt6_req request{providers[c.provider.provider]};
+        gpt6_req request{providers[c.provider.provider],c.req};
         request.a=a;
-        request.message=a->get+a->n;
         request.model=c.model.c_str();
         request.format=format;
         request.send_before_first=c.provider_index+1==c.proret.providers.size();
@@ -620,10 +618,10 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     if(!array_name||c.official)return;//image 不进历史记录功能
     json_doc history_doc,old_doc;
     json_mut input=history_doc.make(c.req[array_name]);
+    c.b.req.message.val=nullptr;
     c.req.clear();//内存优化
     json_mut oldinput=my_format(old_doc,input,format);
     free(a->get);
-    c.b.req.message=nullptr;
     a->get=0;//内存优化
     string().swap(c.b.body);
     string().swap(c.b.bodydelta);

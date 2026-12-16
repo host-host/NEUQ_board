@@ -10,8 +10,8 @@ std::string gpt6_request_model(http_para* a,json_const request,const std::string
 json_mut my_format(json_doc& doc,json_mut a,const std::string& format,int k=2);
 struct gpt6_req{
     json_const conf;//["provider"][provider]
+    json_const message;
     http_para* a=0;//0就是没有下游
-    const char *message;//原始消息
     const char *model;//请求的模型
     const char* format;
     bool send_before_first=true;
