@@ -506,25 +506,24 @@ static int gpt6_alive(void* userdata,curl_off_t,curl_off_t,curl_off_t,curl_off_t
     http_send(req.a,0,s.data(),s.size());
     return 0;
 }
-static bool gpt6_gzip(const string& input,string& output){
-    if(input.size()<1024||input.size()>UINT_MAX)return false;
+static bool gpt6_gzip(char*& post,size_t& len){
+    if(!post||len<1024||len>UINT_MAX)return false;
     z_stream stream{};
     if(deflateInit2(&stream,Z_BEST_SPEED,Z_DEFLATED,MAX_WBITS+16,8,Z_DEFAULT_STRATEGY)!=Z_OK)return false;
-    stream.next_in=(Bytef*)input.data();
-    stream.avail_in=(uInt)input.size();
-    int result;
-    do{
-        char buffer[16384];
-        stream.next_out=(Bytef*)buffer;
-        stream.avail_out=sizeof(buffer);
-        result=deflate(&stream,Z_FINISH);
-        output.append(buffer,sizeof(buffer)-stream.avail_out);
-    }while(result==Z_OK&&output.size()<input.size());
+    char* compressed=(char*)malloc(len);
+    stream.next_in=(Bytef*)post;
+    stream.avail_in=(uInt)len;
+    stream.next_out=(Bytef*)compressed;
+    stream.avail_out=(uInt)len;
+    bool ok=compressed&&deflate(&stream,Z_FINISH)==Z_STREAM_END&&stream.total_out+sizeof("Content-Encoding: gzip\r\n")-1<len;
     deflateEnd(&stream);
-    if(result!=Z_STREAM_END||output.size()+sizeof("Content-Encoding: gzip\r\n")-1>=input.size()){
-        output.clear();
+    if(!ok){
+        free(compressed);
         return false;
     }
+    free(post);
+    post=compressed;
+    len=stream.total_out;
     return true;
 }
 static void gpt6_chat_res2recon(json_mut request){
@@ -598,6 +597,22 @@ static void gpt6_responses_sum2rea(json_mut request){
         }
     }
 }
+struct gpt6_upload{
+    char* post;
+    size_t len,offset=0;
+};
+static size_t gpt6_read(char* buffer,size_t size,size_t count,void* userdata){
+    gpt6_upload& upload=*(gpt6_upload*)userdata;
+    size_t bytes=min(size*count,upload.len-upload.offset);
+    if(!bytes)return 0;
+    memcpy(buffer,upload.post+upload.offset,bytes);
+    upload.offset+=bytes;
+    if(upload.offset==upload.len){
+        free(upload.post);
+        upload.post=nullptr;
+    }
+    return bytes;
+}
 gpt6_ret gpt6_work3(const gpt6_req& req){
     json_const conf=req.conf;
     const char *model=req.model,*format=req.format;
@@ -613,7 +628,7 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
         return ans;
     }
     char curl_error[CURL_ERROR_SIZE]={0};
-    string Authorization=conf["Authorization"].valuestring(),url=conf["url"].valuestring(),mm,proxy=conf["proxy"].valuestring(),realf=conf["fmap"][format].valuestring();
+    string Authorization=conf["Authorization"].valuestring(),url=conf["url"].valuestring(),proxy=conf["proxy"].valuestring(),realf=conf["fmap"][format].valuestring();
     if(realf.empty())realf=format;
     if(conf.has("url_claude")&&realf=="claude")url=conf["url_claude"].valuestring();//单独适配deepseek的两种格式url不同
     struct curl_slist* headers=curl_slist_append(0,"Content-Type: application/json");
@@ -665,18 +680,18 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
         u["stream_options"].put_nocpy("include_usage",true);
     }
     if(realf!="gemini")u["model"].replace(model);//执行名字map映射
-    mm=u.stringify_string();
+    size_t len=0;
+    char* post=u.stringify(WRITEFLAG,&len);
     doc.clear();//提前释放，防止内存爆
-    if(conf["gzip"]==true){
-        string compressed;
-        if(gpt6_gzip(mm,compressed)){
-            headers=curl_slist_append(headers,"Content-Encoding: gzip");
-            mm.swap(compressed);
-        }
-    }
+    if(conf["gzip"]==true&&gpt6_gzip(post,len))headers=curl_slist_append(headers,"Content-Encoding: gzip");
+    gpt6_upload upload{post,len};
     curl_easy_setopt(curl,CURLOPT_HTTPHEADER,headers);
-    curl_easy_setopt(curl,CURLOPT_POSTFIELDSIZE_LARGE,(curl_off_t)mm.size());
-    curl_easy_setopt(curl,CURLOPT_POSTFIELDS,mm.c_str());
+    if(post){
+        curl_easy_setopt(curl,CURLOPT_POST,1L);
+        curl_easy_setopt(curl,CURLOPT_POSTFIELDSIZE_LARGE,(curl_off_t)len);
+        curl_easy_setopt(curl,CURLOPT_READFUNCTION,gpt6_read);
+        curl_easy_setopt(curl,CURLOPT_READDATA,&upload);
+    }else curl_easy_setopt(curl,CURLOPT_POSTFIELDS,"null");
     curl_easy_setopt(curl,CURLOPT_HEADERFUNCTION,gpt6header);
     curl_easy_setopt(curl,CURLOPT_HEADERDATA,&ans);
     curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,gpt6body);
@@ -696,6 +711,7 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
     }
     ans.curlcode=curl_easy_perform(curl);
     ans.end_ns=gpt6_now_ns();
+    free(upload.post);
     if(!ans.issse)gpt6body(0,0,0,&ans);
     curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&ans.httpcode);
     curl_off_t upload_bytes=0;
