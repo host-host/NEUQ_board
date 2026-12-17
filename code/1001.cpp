@@ -8,6 +8,7 @@
 // #include"lib/word.h"
 #include"lib/gptapi4.h"
 #include"lib/gptapi5.h"
+#include"lib/gptapi6.h"
 #include"lib/autotest.h"
 #include"lib/mylib.h"
 #include<cstdio>
@@ -26,6 +27,7 @@ int main() {
     check48_init();
     gpt4_init();
     gptapi5_init();
+    gptapi6_init();
     autotest_init();
     user_init();
     card_init();

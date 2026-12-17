@@ -6,6 +6,7 @@
 #include<map>
 #include<memory>
 #include<string>
+void gptapi6_init();
 std::string gpt6_request_model(http_para* a,json_const request,const std::string& format);
 json_mut my_format(json_doc& doc,json_mut a,const std::string& format,int k=2);
 struct gpt6_req{

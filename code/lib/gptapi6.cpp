@@ -1,4 +1,6 @@
 #include "gptapi6.h"
+#include "mylib.h"
+#include "ndb2.h"
 #include "completions2claude.h"
 #include "completions2gemini.h"
 #include "completions2responses.h"
@@ -13,6 +15,14 @@
 using namespace std;
 #define ll long long
 static const ll NANOSECONDS_PER_SECOND=1000000000LL;
+ndb2 cache1,cache2,cache3;
+time_t rotate_at;
+void gptapi6_init(){
+    cache1=ndb2_init(nullptr);
+    cache2=ndb2_init(nullptr);
+    cache3=ndb2_init(nullptr);
+    if(cache1)rotate_at=time(0)+30*60;
+}
 ll gpt6_now_ns(){
     timespec now;
     if(clock_gettime(CLOCK_REALTIME,&now))return (ll)time(0)*NANOSECONDS_PER_SECOND;
@@ -680,6 +690,44 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
         u["stream_options"].put_nocpy("include_usage",true);
     }
     if(realf!="gemini")u["model"].replace(model);//执行名字map映射
+    unordered_set<string> pending;
+    time_t expires=0;
+    const char* name=conf["nit_cache"].valuestring();
+    if(*name){
+        time_t now=time(0);
+        expires=now+20*60;
+        time_t next=rotate_at;
+        if(now>=next&&__sync_bool_compare_and_swap(&rotate_at,next,now+30*60)){
+            if(ndb2 db=ndb2_init(nullptr)){
+                ndb2_free(cache3);
+                cache3=cache2;
+                cache2=cache1;
+                cache1=db;
+            }
+        }
+        json_mut mappings=doc.make_object();
+        auto encode=[&](json_mut node){
+            size_t len=0;
+            char*c=node.stringify(WRITEFLAG,&len),key[44];
+            if(!c)return;
+            mylib_sha256(c,len,key);
+            free(c);
+            string tmp=(string)name+key;
+            mylib_sha256(tmp.data(),tmp.size(),key);
+            json_mut original=node.replace(key);
+            time_t* t0=(time_t*)ndb2_got(cache1,key,0);
+            if(t0&&*t0>now)return;
+            t0=(time_t*)ndb2_got(cache2,key,0);
+            if(t0&&*t0>now)return;
+            mappings.put_nocpy(doc.make(key),original);
+            pending.insert(key);
+        };
+        for(json_arr_iter messages(u["messages"]);messages.next();)encode(messages.value());
+        for(json_arr_iter messages(u["input"]);messages.next();)encode(messages.value());
+        for(json_arr_iter messages(u["contents"]);messages.next();)encode(messages.value());
+        encode(u["tools"]);
+        u.put_nocpy("nit_cache",mappings);
+    }
     size_t len=0;
     char* post=u.stringify(WRITEFLAG,&len);
     doc.clear();//提前释放，防止内存爆
@@ -712,6 +760,12 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
     ans.curlcode=curl_easy_perform(curl);
     ans.end_ns=gpt6_now_ns();
     free(upload.post);
+    if(!pending.empty()&&expires>time(0)&&strcasestr(ans.header.c_str(),"\r\nX-Nit-Cache: stored\r\n")){
+        for(const string& key:pending){
+            auto until=(time_t*)ndb2_got(cache1,key.c_str(),sizeof(time_t));
+            if(until)*until=expires;
+        }
+    }
     if(!ans.issse)gpt6body(0,0,0,&ans);
     curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&ans.httpcode);
     curl_off_t upload_bytes=0;
