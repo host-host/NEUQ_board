@@ -5,6 +5,7 @@
 #include "completions2gemini.h"
 #include "completions2responses.h"
 #include "responses2completions.h"
+#include "claude2completions.h"
 #include <bits/stdc++.h>
 #include <curl/curl.h>
 #include <fcntl.h>
@@ -685,6 +686,10 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
         if(strcmp(format,"responses")==0&&realf=="completions"){
             responses2completions_request(u,ans.internal,model);
             ans.change_response=responses2completions_response;
+        }
+        if(strcmp(format,"claude")==0&&realf=="completions"){
+            claude2completions_request(u,ans.internal,model);
+            ans.change_response=claude2completions_response;
         }
     }
     if(conf["append"].IsObject()){

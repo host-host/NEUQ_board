@@ -1,4 +1,5 @@
 #include "responses2completions.h"
+#include "completions_common.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -59,9 +60,7 @@ struct r2c_state{
     ll created=0;
     int next_oi=0,dropped=0;
     r2c_part text,reasoning;
-    int tmode=0;//内联<think>拆分：0检测中 1思考中 2正文
-    string tbuf;
-    bool tstrip=false;
+    completions::think_state thinking;
     map<ll,r2c_call> calls;//completions tool_calls index -> 调用
     ll next_call=0;
     vector<pair<int,json_mut>> out;//已完成的output条目
@@ -70,10 +69,6 @@ struct r2c_state{
 
 // ===== 通用小工具 =====
 static const char* R2C_WS=" \t\r\n\f\v";
-static string r2c_ltrim(const string& s){
-    size_t b=s.find_first_not_of(R2C_WS);
-    return b==string::npos?string():s.substr(b);
-}
 static string r2c_trim(const string& s){
     size_t b=s.find_first_not_of(R2C_WS);
     if(b==string::npos)return string();
@@ -81,13 +76,6 @@ static string r2c_trim(const string& s){
 }
 static bool r2c_blank(const string& s){
     return s.find_first_not_of(R2C_WS)==string::npos;
-}
-static string r2c_lower(string s){
-    for(char& c:s)c=tolower((unsigned char)c);
-    return s;
-}
-static bool r2c_starts(const string& s,const char* p){
-    return s.compare(0,strlen(p),p)==0;
 }
 static string r2c_hex(int n){
     static thread_local mt19937_64 gen(random_device{}());
@@ -333,32 +321,6 @@ static string r2c_chat_name(r2c_state* st,const string& name,const string& ns_ra
 }
 
 // ===== 请求转换：思考文本 =====
-static string r2c_detail_part(const json_mut& v){
-    for(const char* k:{"text","content","summary"})if(*v[k].valuestring())return v[k].valuestring();
-    string r;
-    for(json_arr_iter parts_iter(v["parts"]);parts_iter.next();){
-        json_mut p=parts_iter.value();
-        string t=r2c_detail_part(p);
-        if(!t.empty())r+=(r.empty()?"":"\n\n")+t;
-    }
-    return r;
-}
-//穷举上游/客户端可能的思考字段：reasoning_content > reasoning(字符串/对象) > reasoning_details
-static string r2c_reasoning_field(const json_mut& v){
-    for(const char* k:{"reasoning_content","reasoning"})if(*v[k].valuestring())return v[k].valuestring();
-    json_mut r=v["reasoning"];
-    for(const char* k:{"content","text","summary"})if(*r[k].valuestring())return r[k].valuestring();
-    json_mut d=v["reasoning_details"];
-    if(d.IsString())return d.valuestring();
-    if(d.IsObject())return r2c_detail_part(d);
-    string s;
-    for(json_arr_iter parts_iter(d);parts_iter.next();){
-        json_mut p=parts_iter.value();
-        string t=r2c_detail_part(p);
-        if(!t.empty())s+=(s.empty()?"":"\n\n")+t;
-    }
-    return s;
-}
 //reasoning条目的文本：优先直接字段，否则把summary各段拼起来
 static string r2c_summary_text(const json_mut& v){
     for(const char* k:{"reasoning_content","content","text"})if(*v[k].valuestring())return v[k].valuestring();
@@ -610,7 +572,7 @@ static void r2c_item(r2c_conv& c,const json_mut& item){
     json_doc& doc=c.doc;
     string type=item["type"].valuestring();
     if(type=="function_call"||type=="custom_tool_call"||type=="tool_search_call"){
-        r2c_add_reasoning(c.reasoning,r2c_reasoning_field(item),true);
+        r2c_add_reasoning(c.reasoning,completions::reasoning_field(item),true);
         string id=item["call_id"]?item["call_id"].valuestring():item["id"].valuestring(),name,args;
         if(type=="function_call"){
             name=r2c_chat_name(c.st,item["name"].valuestring(),item["namespace"].valuestring());
@@ -696,7 +658,7 @@ static void r2c_item(r2c_conv& c,const json_mut& item){
         }else content=r2c_content(item["content"]);
         json_mut m=r2c_msg(role,std::move(content));
         if(role=="assistant"){
-            if(!part)r2c_add_reasoning(c.reasoning,r2c_reasoning_field(item),false);
+            if(!part)r2c_add_reasoning(c.reasoning,completions::reasoning_field(item),false);
             r2c_attach(m,c.reasoning);
         }else r2c_attach_prev(c);
         r2c_push(c,std::move(m));
@@ -838,22 +800,11 @@ static void r2c_collapse_system(json_doc& doc,vector<json_mut>& msgs){
     else out[0]=r2c_msg_text(doc,"system",head);
     msgs.swap(out);
 }
-static bool r2c_o_series(const string& model){//o1/o3/o4-mini等
-    return model.size()>1&&model[0]=='o'&&isdigit((unsigned char)model[1]);
-}
-//认识的、支持reasoning_effort的模型：o系列、gpt-5及以后、grok-4.5及以后、grok-build
-static bool r2c_supports_effort(const string& model){
-    string m=r2c_lower(model);
-    if(r2c_o_series(m))return true;
-    if(r2c_starts(m,"gpt-")&&m.size()>4&&isdigit((unsigned char)m[4])&&m[4]>='5')return true;
-    if(r2c_starts(m,"grok-4.")&&m.size()>7&&isdigit((unsigned char)m[7])&&atoi(m.c_str()+7)>=5)return true;
-    return r2c_starts(m,"grok-build-");
-}
 static bool r2c_is_deepseek(const string& model){
-    string name=r2c_lower(model);
+    string name=completions::lower(model);
     size_t p=name.rfind('/');
     if(p!=string::npos)name=name.substr(p+1);
-    return name=="deepseek"||r2c_starts(name,"deepseek-");
+    return name=="deepseek"||completions::starts(name,"deepseek-");
 }
 
 void responses2completions_request(json_mut& u,void*& internal,const char* model_name){
@@ -902,9 +853,9 @@ void responses2completions_request(json_mut& u,void*& internal,const char* model
     };
     copy("model","model");
     r.put_nocpy("messages",msgs);
-    copy("max_output_tokens",r2c_o_series(model)?"max_completion_tokens":"max_tokens");
+    copy("max_output_tokens",completions::o_series(model)?"max_completion_tokens":"max_tokens");
     for(const char* k:{"max_tokens","max_completion_tokens","temperature","top_p","stream"})copy(k,k);
-    if(r2c_supports_effort(model))if(u["reasoning"]["effort"].IsString())r.put("reasoning_effort",u["reasoning"]["effort"]);
+    if(completions::supports_effort(model))if(u["reasoning"]["effort"].IsString())r.put("reasoning_effort",u["reasoning"]["effort"]);
     //压缩回合只要一段摘要，不带工具和结构化输出
     bool has_tools=tools.size()&&!st->compaction;
     if(has_tools){
@@ -954,11 +905,11 @@ static json_mut r2c_usage(json_doc& doc,const json_mut& u){
     return r;
 }
 static string r2c_response_id(const string& id){
-    return r2c_starts(id,"resp_")?id:"resp_"+id;
+    return completions::starts(id,"resp_")?id:"resp_"+id;
 }
 //message条目的id必须以msg_开头，否则codex回放给原生responses上游时会被拒
 static string r2c_message_id(const string& response_id){
-    return "msg_"+(r2c_starts(response_id,"resp_")?response_id.substr(5):response_id);
+    return "msg_"+(completions::starts(response_id,"resp_")?response_id.substr(5):response_id);
 }
 //思考条目的id：rs_<回复id>_<输出序号>，末尾带序号才不会被官方当成自己签发的去回查
 static string r2c_reasoning_id(const string& response_id,int oi){
@@ -1018,7 +969,7 @@ static json_mut r2c_error(const json_mut& body){
     e.put("message",message);
     e.put("type",src["type"].IsString()?src["type"].valuestring():"upstream_error");
     //gemini超长时只给数字码，codex只认context_length_exceeded才会触发压缩
-    if(r2c_lower(message).find("input token count exceeds the maximum number of tokens allowed")!=string::npos)e.put("code","context_length_exceeded");
+    if(completions::lower(message).find("input token count exceeds the maximum number of tokens allowed")!=string::npos)e.put("code","context_length_exceeded");
     else{
         json_mut code=src.has("code")?src["code"]:src["base_resp"]["status_code"];
         e.put_nocpy("code",code?code.clone():doc.make_null());
@@ -1027,110 +978,6 @@ static json_mut r2c_error(const json_mut& body){
     return r;
 }
 
-// ----- 内联<think>拆分（MiniMax、deepseek系等把思考写在正文开头） -----
-static const char* R2C_OPEN[2]={"<think>","<thinking>"};
-static const char* R2C_CLOSE[2]={"</think>","</thinking>"};
-static const char* R2C_SEP="\r\n";//标签与内容之间的分隔符只认换行，空格可能是正文缩进
-static bool r2c_strip_open(const string& text,string& rest){
-    string t=r2c_ltrim(text);
-    for(const char* o:R2C_OPEN)if(r2c_starts(t,o)){
-        rest=t.substr(strlen(o));
-        return true;
-    }
-    return false;
-}
-static size_t r2c_find_close(const string& text,size_t& len){//最早出现的闭合标签，容忍开闭不配对
-    size_t best=string::npos;
-    for(const char* c:R2C_CLOSE){
-        size_t p=text.find(c);
-        if(p<best){
-            best=p;
-            len=strlen(c);
-        }
-    }
-    return best;
-}
-static string r2c_rtrim_sep(const string& s){
-    size_t e=s.find_last_not_of(R2C_SEP);
-    return e==string::npos?string():s.substr(0,e+1);
-}
-static string r2c_ltrim_sep(const string& s){
-    size_t b=s.find_first_not_of(R2C_SEP);
-    return b==string::npos?string():s.substr(b);
-}
-//非流式：正文开头的think块拆成(思考,正文)；开头不是think块或没闭合时返回false
-static bool r2c_split_think(const string& text,string& thinking,string& answer){
-    string body;
-    size_t len=0;
-    if(!r2c_strip_open(text,body))return false;
-    size_t p=r2c_find_close(body,len);
-    if(p==string::npos)return false;
-    thinking=r2c_ltrim_sep(r2c_rtrim_sep(body.substr(0,p)));
-    answer=r2c_ltrim_sep(body.substr(p+len));
-    return true;
-}
-static void r2c_think_text(r2c_state* st,const string& delta,string& text){
-    if(!st->tstrip){
-        text+=delta;
-        return;
-    }
-    size_t b=delta.find_first_not_of(R2C_SEP);
-    if(b==string::npos)return;//整个增量都是分隔符，正文还没开始
-    st->tstrip=false;
-    text+=delta.substr(b);
-}
-//思考态推进：闭合标签完整出现就拆块转正文；否则除了可能是闭合标签前缀的短尾，思考内容全部即时下发
-static void r2c_think_drain(r2c_state* st,string& thinking,string& text){
-    string& buf=st->tbuf;
-    if(st->tstrip){
-        buf.erase(0,min(buf.find_first_not_of(R2C_SEP),buf.size()));
-        if(buf.empty())return;
-        st->tstrip=false;
-    }
-    size_t len=0,p=r2c_find_close(buf,len);
-    if(p!=string::npos){
-        string b;
-        b.swap(buf);
-        st->tmode=2;
-        st->tstrip=true;
-        thinking+=r2c_rtrim_sep(b.substr(0,p));
-        r2c_think_text(st,b.substr(p+len),text);
-        return;
-    }
-    size_t partial=0;
-    for(const char* c:R2C_CLOSE)for(size_t n=strlen(c)-1;n>partial;n--)if(buf.size()>=n&&buf.compare(buf.size()-n,n,c,n)==0){
-        partial=n;
-        break;
-    }
-    size_t keep=r2c_rtrim_sep(buf.substr(0,buf.size()-partial)).size();
-    thinking+=buf.substr(0,keep);
-    buf.erase(0,keep);
-}
-//喂入一个content增量，得到思考增量和正文增量
-static void r2c_think_push(r2c_state* st,const string& delta,string& thinking,string& text){
-    if(st->tmode==2)return r2c_think_text(st,delta,text);
-    st->tbuf+=delta;
-    if(st->tmode==1)return r2c_think_drain(st,thinking,text);
-    string t=r2c_ltrim(st->tbuf),rest;
-    if(t.empty())return;
-    if(r2c_strip_open(st->tbuf,rest)){
-        st->tmode=1;
-        st->tstrip=true;
-        st->tbuf=rest;
-        return r2c_think_drain(st,thinking,text);
-    }
-    for(const char* o:R2C_OPEN)if(t.size()<strlen(o)&&!strncmp(o,t.c_str(),t.size()))return;//可能是开标签的前缀，继续等
-    st->tmode=2;
-    text+=st->tbuf;
-    st->tbuf.clear();
-}
-//边界（工具调用/结束）冲刷残留：没闭合的think块按思考下发，检测中的缓冲按正文下发
-static void r2c_think_flush(r2c_state* st,string& thinking,string& text){
-    (st->tmode==1?thinking:text)+=st->tbuf;
-    st->tbuf.clear();
-    st->tmode=2;
-    st->tstrip=false;
-}
 
 // ----- responses的SSE事件 -----
 static json_mut r2c_event(json_doc& doc,const char* type){
@@ -1293,13 +1140,13 @@ static void r2c_emit_split(string& out,r2c_state* st,const string& thinking,cons
 }
 static void r2c_flush_think(string& out,r2c_state* st){
     string thinking,text;
-    r2c_think_flush(st,thinking,text);
+    completions::think_flush(&st->thinking,thinking,text);
     r2c_emit_split(out,st,thinking,text);
 }
 static void r2c_thinking(string& out,r2c_state* st,const string& delta){
     r2c_reasoning_delta(out,st,delta);
     if(r2c_blank(delta))return;
-    for(auto& kv:st->calls)if(!kv.second.done)kv.second.reasoning+=kv.second.reasoning.empty()?r2c_ltrim(delta):delta;
+    for(auto& kv:st->calls)if(!kv.second.done)kv.second.reasoning+=kv.second.reasoning.empty()?completions::ltrim(delta):delta;
 }
 static void r2c_args_delta(string& out,const r2c_call& s,const string& delta){
     json_doc doc;
@@ -1407,7 +1254,7 @@ static json_mut r2c_compaction_item(json_doc& doc,const string& summary){
 }
 //压缩回合非正常结束的原因，正常结束返回空串
 static string r2c_compaction_incomplete(const string& finish){
-    string f=r2c_lower(r2c_trim(finish));
+    string f=completions::lower(r2c_trim(finish));
     if(f.empty()||f=="stop"||f=="end_turn"||f=="stop_sequence")return string();
     if(f=="length"||f=="max_tokens"||f=="model_context_window_exceeded")return "max_output_tokens";
     if(f=="content_filter"||f=="sensitive"||f=="refusal")return "content_filter";
@@ -1450,12 +1297,6 @@ static void r2c_finalize(string& out,r2c_state* st){
     r2c_emit_response(out,st,"response.completed",std::move(response));
 }
 //{"type":"thinking"}段的思考文本：thinking是字符串或TextChunk数组（Mistral）
-static string r2c_thinking_part(const json_mut& part){
-    json_mut t=part["thinking"];
-    string r=t.valuestring();
-    for(json_arr_iter entries(t);entries.next();)r+=entries.value()["text"].valuestring();
-    return r;
-}
 static void r2c_chunk(string& out,r2c_state* st,const json_mut& a){
     if(*a["id"].valuestring())st->id=r2c_response_id(a["id"].valuestring());
     if(*a["model"].valuestring())st->model=a["model"].valuestring();
@@ -1464,19 +1305,19 @@ static void r2c_chunk(string& out,r2c_state* st,const json_mut& a){
     if(a["usage"].IsObject())st->usage=r2c_usage(st->saved,a["usage"]);
     json_mut choice=a["choices"][(size_t)0],delta=choice["delta"];
     if(!choice)return;
-    string reasoning=r2c_reasoning_field(delta);
+    string reasoning=completions::reasoning_field(delta);
     if(!reasoning.empty())r2c_thinking(out,st,reasoning);
     //content可能是分段数组（Mistral的thinking/text段），按顺序处理
     auto content=[&](const string& text){
         string thinking,body;
-        if(!text.empty())r2c_think_push(st,text,thinking,body);
+        if(!text.empty())completions::think_push(&st->thinking,text,thinking,body);
         r2c_emit_split(out,st,thinking,body);
     };
     if(delta["content"].IsString())content(delta["content"].valuestring());
     for(json_arr_iter parts_iter(delta["content"]);parts_iter.next();){
         json_mut p=parts_iter.value();
         if(p["type"]=="text"||p["type"]=="output_text")content(p["text"].valuestring());
-        else if(p["type"]=="thinking"&&!r2c_thinking_part(p).empty())r2c_thinking(out,st,r2c_thinking_part(p));
+        else if(p["type"]=="thinking"&&!completions::thinking_part(p).empty())r2c_thinking(out,st,completions::thinking_part(p));
     }
     if(delta["tool_calls"].IsArray()){
         r2c_flush_think(out,st);
@@ -1496,7 +1337,7 @@ static void r2c_sse_line(string& resp,r2c_state* st){
     if(line.empty()){//流结束
         if(st->completed)return;
         if(st->has_finish)return r2c_finalize(resp,st);//上游没发[DONE]
-        bool substantive=!r2c_blank(st->text.text)||!r2c_blank(st->reasoning.text)||!r2c_blank(st->tbuf)||!st->out.empty()||!st->calls.empty();
+        bool substantive=!r2c_blank(st->text.text)||!r2c_blank(st->reasoning.text)||!r2c_blank(st->thinking.tbuf)||!st->out.empty()||!st->calls.empty();
         if(!substantive)return r2c_failed_text(resp,st,"Upstream Chat Completions stream ended before sending finish_reason","stream_truncated");
         st->finish="length";//有内容但没等到finish_reason：按截断收尾
         return r2c_finalize(resp,st);
@@ -1507,11 +1348,11 @@ static void r2c_sse_line(string& resp,r2c_state* st){
         return;
     }
     if(st->completed)return;
-    if(r2c_starts(line,"event:")){
+    if(completions::starts(line,"event:")){
         st->event=r2c_trim(line.substr(6));
         return;
     }
-    if(!r2c_starts(line,"data:"))return;
+    if(!completions::starts(line,"data:"))return;
     string data=r2c_trim(line.substr(5));
     if(data=="[DONE]")return r2c_finalize(resp,st);
     json_doc doc(data.data(),data.size());
@@ -1544,9 +1385,9 @@ static void r2c_whole(string& resp,r2c_state* st){
     st->usage=r2c_usage(st->saved,a["usage"]);
     st->finish=choice["finish_reason"].valuestring();
     //思考：专用字段 > 分段content里的thinking段 > 正文开头的<think>块
-    string reasoning=r2c_reasoning_field(msg),text=msg["content"].valuestring(),thinking,answer;
+    string reasoning=completions::reasoning_field(msg),text=msg["content"].valuestring(),thinking,answer;
     json_mut content=doc.make_array();
-    if(r2c_split_think(text,thinking,answer)){
+    if(completions::split_think(text,thinking,answer)){
         text=answer;
         if(reasoning.empty())reasoning=thinking;
     }
@@ -1556,7 +1397,7 @@ static void r2c_whole(string& resp,r2c_state* st){
         json_mut p=parts_iter.value();
         string t=p["type"].valuestring();
         if((t=="text"||t=="output_text")&&*p["text"].valuestring())content.push_back_nocpy(r2c_out_text(doc,p["text"].valuestring()));
-        else if(t=="thinking")part_thinking+=r2c_thinking_part(p);
+        else if(t=="thinking")part_thinking+=completions::thinking_part(p);
         else if(t=="refusal"&&*p["refusal"].valuestring()){
             json_mut b=doc.parse("{\"type\":\"refusal\"}");
             b.put("refusal",p["refusal"].valuestring());
