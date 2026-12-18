@@ -117,6 +117,13 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
             "total_tokens": 40
         },
      */
+    auto has_tool_call=[](json_mut output){
+        for(json_arr_iter items(output);items.next();){
+            json_mut type=items.value()["type"];
+            if(type=="function_call"||type=="custom_tool_call")return true;
+        }
+        return false;
+    };
     auto f=[](gpt6_ret* ans,json_mut t){
         if(!t)return;
         ans->used_tokens=t["total_tokens"].valuedouble();
@@ -145,7 +152,7 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
         if(type=="response.output_item.done")ans->append.push_back(a["item"]?a["item"]:doc.make_null());
         if(type=="response.incomplete")gpt6_set_finish_reason(ans,a["response"]["incomplete_details"]["reason"].valuestring());
         if(type=="response.completed"){
-            ans->finish_reason=1;
+            ans->finish_reason=(has_tool_call(a["response"]["output"])||has_tool_call(ans->append))?3:1;
             ans->response_id=a["response"]["id"].valuestring();
             ans->websearch=a["response"]["tool_usage"]["web_search"]["num_requests"].valuedouble();
             f(ans,a["response"]["usage"]);
@@ -167,7 +174,7 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
         if(!a)return;
         if(!issse){
             ans->append=a["output"]?a["output"].clone(*ans->append.f):ans->append.f->make_null();
-            if(a["status"]=="completed")ans->finish_reason=1;
+            if(a["status"]=="completed")ans->finish_reason=has_tool_call(ans->append)?3:1;
             if(a["status"]=="incomplete")gpt6_set_finish_reason(ans,a["incomplete_details"]["reason"].valuestring());
             ans->response_id=a["id"].valuestring();
             f(ans,a["usage"]);
