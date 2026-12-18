@@ -2,6 +2,7 @@ let currentChatId = null;
 let currentChatOwned = false;
 let currentChatFormat = null;
 let currentResponsesInput = [];
+let activeChat = {pending: 0};
 let pendingFiles = []; // 暂存待发送文件 [{id, name, content, type, large}]
 const sidebarMedia = window.matchMedia('(max-width: 768px)');
 let desktopSidebarCollapsed = false;
@@ -58,13 +59,27 @@ function toggleSidebar() {//打开/关闭侧边栏
     }
     syncSidebarState();
 }
-function startNewChat() {//新建对话
-    currentChatId = null;
-    currentChatOwned = false;
+function changePending(chat, delta) {
+    if (chat !== activeChat) return;
+    chat.pending += delta;
+    document.getElementById('sendButton').disabled = chat.pending > 0;
+    document.getElementById('loading_tradeP').style.display = chat.pending > 0 ? 'inline-block' : 'none';
+}
+function resetChat(id = null, owned = false) {
+    activeChat = {pending: 0};
+    currentChatId = id;
+    currentChatOwned = owned;
     currentChatFormat = null;
     currentResponsesInput = [];
     currentClaudeMessages = [];
     currentGeminiContents = [];
+    pendingFiles = [];
+    updatePendingFilesUI();
+    changePending(activeChat, 0);
+    return activeChat;
+}
+function startNewChat() {//新建对话
+    resetChat();
     updateUrlParam(null);
     document.getElementById('chatBox').innerHTML = `
         <div class="welcome-box" id="welcomeBox">
@@ -174,17 +189,15 @@ async function processFile(file) {//处理上传的文件/图片核心逻辑
         return;
     }
 
-    const sendBtn = document.getElementById('sendButton');
-    const loader = document.getElementById('loading_tradeP');
-    sendBtn.disabled = true;
-    loader.style.display = 'inline-block';
+    const chat = activeChat;
+    changePending(chat, 1);
 
     try {
         let extractedContent = '';
         const isImage = imageExtensions.includes(fileExtension);
 
         if (isImage) {
-            extractedContent = await compressImage(file, 1500, 1500, 0.8);
+            extractedContent = await compressImage(file, Infinity, Infinity, 0.8);
         } else {
             const arrayBufferForParsing = await file.arrayBuffer();
             if (fileExtension === '.pdf') {
@@ -198,54 +211,52 @@ async function processFile(file) {//处理上传的文件/图片核心逻辑
             }
         }
         const MAX_UPLOAD_SIZE = 1 * 1024 * 1024; // 1MB
-        if (file.size > MAX_UPLOAD_SIZE || isImage) {
-            pendingFiles.push({
-                id: null,            
-                name: file.name,
-                content: extractedContent,
-                type: isImage ? 'image' : 'text',
-                large: true          
-            });
-        } else{
+        if (chat !== activeChat) return;
+        let id = null;
+        if (file.size <= MAX_UPLOAD_SIZE && !isImage) {
             const response = await fetch('/api/uploads_file', {
                 method: 'POST',
                 body: file            
             });
             const result = await response.json();
+            if (chat !== activeChat) return;
             if (result.error) {
                 alert("上传失败: " + result.error);
                 return;
             }
-            if (result.file_id) {
-                pendingFiles.push({
-                    id: result.file_id,
-                    name: file.name,
-                    content: extractedContent,
-                    type: isImage ? 'image' : 'text',
-                    large: false
-                });
-            }
+            if (!result.file_id) return;
+            id = result.file_id;
         }
+        pendingFiles.push({id, name: file.name, content: extractedContent, type: isImage ? 'image' : 'text', large: !id});
         updatePendingFilesUI();
     } catch (error) {
+        if (chat !== activeChat) return;
         console.error("处理文件失败: ", error);
         alert("处理或上传文件出错，请确保网络正常或文件未损坏。");
     } finally {
-        sendBtn.disabled = false;
-        loader.style.display = 'none';
+        changePending(chat, -1);
     }
 }
 async function handleFileSelect(input) {//用户点击按钮选择文件
     const files = input.files;
     if (!files || files.length === 0) return;
-    for (let i = 0; i < files.length; i++)await processFile(files[i]);
+    await processFiles(files);
     input.value = '';
+}
+async function processFiles(files) {
+    const chat = activeChat;
+    for (const file of files) {
+        if (chat !== activeChat) break;
+        await processFile(file);
+    }
 }
 function removePendingFile(idx) {//删除待发送附件
     pendingFiles.splice(idx, 1);
     updatePendingFilesUI();
 }
 async function sendMessage() {//发送消息的核心入口
+    const chat = activeChat;
+    if (chat.pending) return;
     const inputElement = document.getElementById('input');
     const userMessage = inputElement.value.trim();
     
@@ -263,10 +274,7 @@ async function sendMessage() {//发送消息的核心入口
     const welcome = document.getElementById('welcomeBox');
     if (welcome) welcome.remove();
 
-    const sendBtn = document.getElementById('sendButton');
-    const loader = document.getElementById('loading_tradeP');
-    sendBtn.disabled = true;
-    loader.style.display = 'inline-block';
+    changePending(chat, 1);
 
     inputElement.value = '';
     document.getElementById('wordCount').textContent = '0 字符';
@@ -331,16 +339,8 @@ async function sendMessage() {//发送消息的核心入口
         else bodyData.max_tokens = maxTokens;
     }
 
-    const reply = renderAssistantPlaceholder();
+    const reply = renderAssistantPlaceholder(requestStartTime);
     scrollToBottom();
-    const showError = (errorMessage) => {
-        const message = `${errorMessage}\n请刷新后再试`;
-        reply.wrapper.dataset.raw = message;
-        reply.contentDiv.textContent = message;
-        reply.contentDiv.style.whiteSpace = 'pre-wrap';
-        reply.contentDiv.style.display = 'block';
-        scrollToBottom();
-    };
 
     try {
         const apiKey = await ensureGpt5ApiKey();
@@ -355,68 +355,57 @@ async function sendMessage() {//发送消息的核心入口
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${apiKey}`
             },
-            body: JSON.stringify(bodyData)
+            body: JSON.stringify(bodyData, requestFormat === 'responses' ? omitResponseToolDeclarations : undefined)
         });
-        if (!response.ok) {
-            const errorText = await response.text();
-            showError(errorText || `请求失败（HTTP ${response.status}）`);
-            sendBtn.disabled = false;
-            loader.style.display = 'none';
-            return;
+        if (!response.ok) throw new Error(await response.text() || `请求失败（HTTP ${response.status}）`);
+        if (chat === activeChat) {
+            currentChatFormat = requestFormat;
+            updateModelCompatibilityWarning();
+            updateHeaderButtons();
         }
-        currentChatFormat = requestFormat;
-        updateModelCompatibilityWarning();
-        updateHeaderButtons();
-
-        const { wrapper, contentDiv, thinkTextarea } = reply;
-        const responseId = requestFormat === 'responses'
-            ? await callResponsesStreamingApi(response, wrapper, contentDiv, thinkTextarea, requestStartTime)
-            : requestFormat === 'claude'
-                ? await callClaudeStreamingApi(response, wrapper, contentDiv, thinkTextarea, requestStartTime)
-                : requestFormat === 'gemini'
-                    ? await callGeminiStreamingApi(response, wrapper, contentDiv, thinkTextarea, requestStartTime)
-                    : await callStreamingApi(response, wrapper, contentDiv, thinkTextarea, requestStartTime);
-        if (responseId) {
+        await readChatStream(response, requestFormat, reply, chat);
+        if (chat !== activeChat) return;
+        reply.finish();
+        if (requestFormat === 'responses') appendResponsesReply(reply);
+        else if (requestFormat === 'claude') appendClaudeReply(reply);
+        else if (requestFormat === 'gemini') appendGeminiReply(reply);
+        if (reply.id) {
             try {
-                currentChatId = await resolveGpt5ConversationId(responseId);
+                const id = await resolveGpt5ConversationId(reply.id);
+                if (chat !== activeChat) return;
+                currentChatId = id;
                 currentChatOwned = true;
-                updateUrlParam(currentChatId);
+                updateUrlParam(id);
                 updateHeaderButtons();
-                if (requestFormat === 'responses') await refreshResponsesState(currentChatId);
-                else if (requestFormat === 'claude') await refreshClaudeState(currentChatId);
-                else if (requestFormat === 'gemini') await refreshGeminiState(currentChatId);
             } catch (error) {
                 console.error('解析本地会话 ID 失败:', error);
             }
         }
-        await loadUserHistory();
+        if (chat === activeChat) await loadUserHistory();
     } catch (error) {
-        console.error('发送错误:', error);
-        showError(error.message || '网络请求失败');
+        if (chat === activeChat) reply.finish(error);
     } finally {
-        sendBtn.disabled = false;
-        loader.style.display = 'none';
+        changePending(chat, -1);
     }
 }
 function buildPayloadFromDOM() {//组装发送给 AI 的上下文数据
     let payload = [{"role": "system", "content": "You are a helpful assistant."}];
     const wrappers = document.querySelectorAll('.chat-message-wrapper');
     wrappers.forEach(el => {
-        if (el.dataset.raw || (el.dataset.role === 'assistant' && el.dataset.reasoningContent !== undefined)) {
+        if (el.completionMessage) {
+            payload.push(el.completionMessage);
+            return;
+        }
+        if (el.dataset.raw || (el.dataset.role === 'assistant' && el.reasoningContent !== undefined)) {
             let contentVal = el.dataset.raw || '';
-            if (contentVal.trim().startsWith('[') && contentVal.trim().endsWith(']')) {
-                try {
-                    contentVal = JSON.parse(contentVal);
-                } catch(e) {
-                    console.error("解析图片多模态格式出错:", e);
-                }
-            }
+            if (el.dataset.role === 'user' && el.querySelector('.chat-uploaded-image')) contentVal = JSON.parse(contentVal);
             const message = {
+                ...el.completionCalls,
                 "role": el.dataset.role,
                 "content": contentVal
             };
-            if (message.role === 'assistant' && el.dataset.reasoningContent !== undefined) {
-                message.reasoning_content = el.dataset.reasoningContent;
+            if (message.role === 'assistant' && el.reasoningContent !== undefined) {
+                message.reasoning_content = el.reasoningContent;
             }
             payload.push(message);
         }
@@ -429,6 +418,7 @@ document.getElementById('input').addEventListener('input', function() {
 document.getElementById('input').addEventListener('paste', async function(event) {
     const items = event.clipboardData && event.clipboardData.items;
     if (!items) return;
+    const files = [];
     for (let i = 0; i < items.length; i++) {
         if (items[i].type.indexOf('image') !== -1) {
             event.preventDefault();
@@ -436,10 +426,11 @@ document.getElementById('input').addEventListener('paste', async function(event)
             if (file) {
                 const fileExt = file.type.split('/')[1] || 'png';
                 const renamedFile = new File([file], `pasted_image_${Date.now()}.${fileExt}`, { type: file.type });
-                await processFile(renamedFile);
+                files.push(renamedFile);
             }
         }
     }
+    await processFiles(files);
 });
 (function setupDragAndDrop() {//拖拽文件到输入框上传
     const dropZone = document.getElementById('inputWrapBox');
@@ -475,17 +466,16 @@ document.getElementById('input').addEventListener('paste', async function(event)
         dropZone.classList.remove('drag-over');
         const files = e.dataTransfer.files;
         if (!files || files.length === 0) return;
-        for (let i = 0; i < files.length; i++) await processFile(files[i]);
+        await processFiles(files);
     });
 })();
 document.addEventListener('DOMContentLoaded', async () => {
+    const chat = activeChat;
     await loaduser(); // 先拿到权限信息，fetchModels 据此决定默认模型
     await Promise.all([fetchModels(), initializeGpt5ApiKey()]);
     const myHistoryIds = await loadUserHistory();
+    if (chat !== activeChat || chat.pending || currentChatFormat) return;
     const urlParams = new URLSearchParams(window.location.search);
     const urlId = urlParams.get('id');
-    if (urlId) {
-        currentChatId = null;
-        await selectHistoryChat(urlId, false, myHistoryIds.includes(urlId));
-    } else startNewChat();
+    if (urlId) await selectHistoryChat(urlId, false, myHistoryIds.includes(urlId));
 });

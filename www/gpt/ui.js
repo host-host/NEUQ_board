@@ -193,16 +193,20 @@ function renderUserMessage(text) {
     return wrapper;
 }
 
-function resizeThinkTextarea(textarea) {
-    textarea.style.height = 'auto';
-    textarea.style.height = `${textarea.scrollHeight}px`;
-}
-
-function toggleThinking(header) {
-    const textarea = header.nextElementSibling;
-    const expanded = textarea.style.display === 'none';
-    textarea.style.display = expanded ? 'block' : 'none';
-    if (expanded) resizeThinkTextarea(textarea);
+function addThinking(wrapper, reasoning) {
+    const header = document.createElement('div');
+    const body = document.createElement('div');
+    header.className = 'think';
+    body.className = 'chat-think';
+    header.textContent = reasoning ? '▶ 思考过程' : '▶ 正在思考...';
+    body.hidden = Boolean(reasoning);
+    wrapper.reasoningContent = reasoning || '';
+    header.onclick = () => {
+        body.hidden = !body.hidden;
+        body.textContent = body.hidden ? '' : wrapper.reasoningContent;
+    };
+    wrapper.prepend(header, body);
+    return {header, body};
 }
 
 // 渲染 AI 消息气泡
@@ -213,7 +217,6 @@ function renderAssistantMessage(text, reasoning = '') {
     wrapper.dataset.role = 'assistant';
     wrapper.dataset.raw = text;
     wrapper.innerHTML = `
-        ${reasoning ? '<div class="think">▶ 思考过程</div><textarea class="chat-think" readonly></textarea>' : ''}
         <div class="chat-content-markdown">${safeParseMarkdown(text)}</div>
         <div class="contentcalc">
             <div class="action-bar">
@@ -223,13 +226,7 @@ function renderAssistantMessage(text, reasoning = '') {
             </div>
         </div>
     `;
-    if (reasoning) {
-        const thinkHeader = wrapper.querySelector('.think');
-        const thinkTextarea = wrapper.querySelector('.chat-think');
-        thinkTextarea.value = reasoning;
-        thinkTextarea.style.display = 'none';
-        thinkHeader.onclick = () => toggleThinking(thinkHeader);
-    }
+    if (reasoning) addThinking(wrapper, reasoning);
     chatBox.appendChild(wrapper);
     setupEditDelete(wrapper, 'assistant');
     updateAssistantCollapse(wrapper);
@@ -271,7 +268,7 @@ function renderToolCall(item, outputText = '', reasoning = '', traceText = '') {
     const chatBox = document.getElementById('chatBox');
     const wrapper = document.createElement('div');
     wrapper.className = 'chat-message-wrapper tool-call-wrapper';
-    wrapper.dataset.role = 'assistant';
+    wrapper.dataset.role = 'tool';
 
     const details = document.createElement('details');
     details.className = 'tool-call';
@@ -318,52 +315,69 @@ function renderToolCall(item, outputText = '', reasoning = '', traceText = '') {
     appendField('输出', outputText);
     details.append(summary, body);
 
-    if (reasoning) {
-        const thinkHeader = document.createElement('div');
-        thinkHeader.className = 'think';
-        thinkHeader.textContent = '▶ 思考过程';
-        const thinkTextarea = document.createElement('textarea');
-        thinkTextarea.className = 'chat-think';
-        thinkTextarea.readOnly = true;
-        thinkTextarea.value = reasoning;
-        thinkTextarea.style.display = 'none';
-        thinkHeader.onclick = () => toggleThinking(thinkHeader);
-        wrapper.append(thinkHeader, thinkTextarea);
-    }
+    if (reasoning) addThinking(wrapper, reasoning);
     wrapper.appendChild(details);
     chatBox.appendChild(wrapper);
     return wrapper;
 }
 
 // 渲染 AI 正在回复的占位气泡
-function renderAssistantPlaceholder() {
-    const chatBox = document.getElementById('chatBox');
-    const wrapper = document.createElement('div');
-    wrapper.className = 'chat-message-wrapper';
-    wrapper.dataset.role = 'assistant';
-    wrapper.dataset.raw = '';
+function renderAssistantPlaceholder(startTime) {
+    const wrapper = renderAssistantMessage('');
+    const content = wrapper.querySelector('.chat-content-markdown');
+    content.style.display = 'none';
+    let timer, thinking;
+    const reply = {wrapper, text: '', reasoning: '', items: [], update, finish};
 
-    wrapper.innerHTML = `
-        <div class="think" style="display:none;" onclick="toggleThinking(this)">▶ 正在思考...</div>
-        <textarea class="chat-think" style="display:none;"></textarea>
-        <div class="chat-content-markdown" style="display:none;"></div>
-        <div class="contentcalc">
-            <div class="action-bar">
-                <button class="copy-btn copy-text-btn">📋 复制</button>
-                <button class="edit-btn copy-btn">✏️ 修改</button>
-                <button class="del-btn copy-btn" style="color:var(--danger-color);">🗑️ 删除</button>
-            </div>
-        </div>
-    `;
-    
-    chatBox.appendChild(wrapper);
-    setupEditDelete(wrapper, 'assistant');
+    function update() {
+        timer ??= setTimeout(render, 80);
+    }
 
-    return { 
-        wrapper, 
-        contentDiv: wrapper.querySelector('.chat-content-markdown'),
-        thinkTextarea: wrapper.querySelector('.chat-think')
-    };
+    function render(finished = false) {
+        timer = null;
+        if (!wrapper.isConnected) return;
+        if (reply.reasoning) {
+            thinking ??= addThinking(wrapper);
+            wrapper.reasoningContent = !finished && !reply.text && reply.reasoning.length > 4096
+                ? '…' + reply.reasoning.slice(-4096) : reply.reasoning;
+            if ((reply.text || finished) && !wrapper.dataset.raw) {
+                thinking.body.hidden = true;
+                thinking.body.textContent = '';
+                const seconds = ((Date.now() - startTime) / 1000).toFixed(2);
+                thinking.header.textContent = `▶ 思考过程 (耗时 ${seconds} 秒)`;
+            } else if (!reply.text && !thinking.body.hidden) {
+                thinking.body.textContent = wrapper.reasoningContent;
+            }
+        }
+        if (reply.text && reply.text !== wrapper.dataset.raw) {
+            wrapper.dataset.raw = reply.text;
+            content.innerHTML = safeParseMarkdown(reply.text);
+            content.style.display = 'block';
+        }
+    }
+
+    function finish(error) {
+        clearTimeout(timer);
+        render(true);
+        if (!wrapper.isConnected) return;
+        if (error || !reply.text) {
+            const message = error ? `${error.message}\n请刷新后再试` : '服务器没有返回文本内容';
+            if (reply.text) content.append(document.createElement('br'));
+            content.append(document.createTextNode(message));
+            content.style.display = 'block';
+        }
+        if (Number.isFinite(reply.tokens)) {
+            const seconds = Math.max((Date.now() - startTime) / 1000, 0.01);
+            const stats = document.createElement('span');
+            stats.className = 'token-stats-item';
+            stats.textContent = `${reply.tokens} tokens | ${(reply.tokens / seconds).toFixed(2)} tokens/s`;
+            wrapper.querySelector('.contentcalc').prepend(stats);
+        }
+        renderMathAndCode(content);
+        updateAssistantCollapse(wrapper, true);
+        scrollToBottom();
+    }
+    return reply;
 }
 
 // 设置消息的修改和删除按钮

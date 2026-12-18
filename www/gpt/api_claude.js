@@ -1,11 +1,11 @@
 let currentClaudeMessages = [];
 
 function claudeIsToolUse(part) {
-    return part?.type === 'tool_use' || part?.type === 'server_tool_use';
+    return part?.type?.endsWith('tool_use');
 }
 
 function claudeIsToolResult(part) {
-    return part?.type === 'tool_result' || part?.type === 'web_search_tool_result';
+    return part?.type?.endsWith('tool_result');
 }
 
 function claudeToolInputText(part) {
@@ -87,8 +87,7 @@ function appendNewClaudeMessages(wrappers) {
 function renderClaudeHistory(data) {
     const chatBox = document.getElementById('chatBox');
     chatBox.innerHTML = '';
-    currentClaudeMessages = Array.isArray(data.content)
-        ? JSON.parse(JSON.stringify(data.content)) : [];
+    currentClaudeMessages = Array.isArray(data.content) ? data.content : [];
     const toolOutputs = claudeToolOutputs(currentClaudeMessages);
     currentClaudeMessages.forEach((message, messageIndex) => {
         const content = message?.content;
@@ -182,102 +181,37 @@ function removeClaudeHistoryItem(wrapper) {
     });
 }
 
-async function refreshClaudeState(id) {
-    const data = await fetchGpt5History(id);
-    if (data.format !== 'claude') throw new Error('会话格式与 Claude Messages 不一致');
-    renderClaudeHistory(data);
-    renderMathAndCode(document.getElementById('chatBox'));
-    return data;
+function readClaudeEvent(event, reply) {
+    const index = event.index || 0;
+    if (event.type === 'message_start') {
+        reply.id = event.message?.id;
+    } else if (event.type === 'message_delta') {
+        reply.tokens = event.usage?.output_tokens ?? reply.tokens;
+    } else if (event.type === 'content_block_start') {
+        const block = event.content_block;
+        reply.items[index] = block;
+        if (block.type === 'text') reply.text += block.text || '';
+        if (block.type === 'thinking') reply.reasoning += block.thinking || '';
+    } else if (event.type === 'content_block_delta') {
+        const delta = event.delta;
+        const block = reply.items[index] ??= {};
+        if (delta.type === 'text_delta') {
+            block.type = 'text';
+            block.text = (block.text || '') + delta.text;
+            reply.text += delta.text;
+        } else if (delta.type === 'thinking_delta') {
+            block.type = 'thinking';
+            block.thinking = (block.thinking || '') + delta.thinking;
+            reply.reasoning += delta.thinking;
+        } else if (delta.type === 'signature_delta') {
+            block.signature = (block.signature || '') + delta.signature;
+        }
+    }
 }
 
-async function callClaudeStreamingApi(response, wrapper, contentDiv, thinkTextarea, startTime) {
-    let responseId = '';
-    let rawContent = '';
-    let streamError = null;
-    let buffer = '';
-    let outputTokens = null;
-    let messageRole = 'assistant';
-    const nativeBlocks = [];
-    const partialToolInput = [];
-    try {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        while (true) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, {stream: true});
-            const lines = buffer.split('\n');
-            buffer = lines.pop();
-            for (const line of lines) {
-                if (!line.trim().startsWith('data:')) continue;
-                const payload = line.trim().slice(5).trim();
-                if (!payload) continue;
-                let event;
-                try { event = JSON.parse(payload); } catch (error) { continue; }
-                if (event.type === 'message_start') {
-                    responseId = event.message?.id || responseId;
-                    messageRole = event.message?.role || messageRole;
-                } else if (event.type === 'content_block_start') {
-                    nativeBlocks[event.index || 0] = JSON.parse(JSON.stringify(event.content_block || {}));
-                } else if (event.type === 'content_block_delta') {
-                    const index = event.index || 0;
-                    const block = nativeBlocks[index] || (nativeBlocks[index] = {});
-                    if (event.delta?.type === 'text_delta') {
-                        block.type ||= 'text';
-                        block.text = (block.text || '') + (event.delta.text || '');
-                        rawContent += event.delta.text || '';
-                        wrapper.dataset.raw = rawContent;
-                        contentDiv.innerHTML = safeParseMarkdown(rawContent);
-                        contentDiv.style.display = 'block';
-                    } else if (event.delta?.type === 'thinking_delta') {
-                        block.type ||= 'thinking';
-                        block.thinking = (block.thinking || '') + (event.delta.thinking || '');
-                        thinkTextarea.previousElementSibling.style.display = 'flex';
-                        thinkTextarea.style.display = 'block';
-                        thinkTextarea.value += event.delta.thinking || '';
-                        resizeThinkTextarea(thinkTextarea);
-                    } else if (event.delta?.type === 'signature_delta') {
-                        block.signature = (block.signature || '') + (event.delta.signature || '');
-                    } else if (event.delta?.type === 'input_json_delta') {
-                        partialToolInput[index] = (partialToolInput[index] || '') + (event.delta.partial_json || '');
-                    }
-                } else if (event.type === 'message_delta') {
-                    outputTokens = event.usage?.output_tokens ?? outputTokens;
-                } else if (event.type === 'error') {
-                    streamError = new Error(event.error?.message || 'Claude API 请求失败');
-                }
-            }
-        }
-    } catch (error) { streamError = error; }
-    if (!streamError) {
-        partialToolInput.forEach((input, index) => {
-            if (!input || !nativeBlocks[index]) return;
-            try { nativeBlocks[index].input = JSON.parse(input); } catch (error) { /* 保留 start 中的 input */ }
-        });
-        const content = nativeBlocks.filter(Boolean);
-        if (content.length > 0) currentClaudeMessages.push({role: messageRole, content});
-    }
-    if (streamError) {
-        const text = rawContent ? `${rawContent}\n\n${streamError.message}` : streamError.message;
-        wrapper.dataset.raw = text;
-        contentDiv.textContent = text;
-        contentDiv.style.display = 'block';
-    } else if (!rawContent) {
-        // 只调用工具、没有文本的一轮，别报成「没有返回内容」。
-        const names = nativeBlocks.filter(claudeIsToolUse).map(block => block.name).filter(Boolean);
-        wrapper.dataset.raw = names.length ? `调用工具：${names.join('、')}` : 'Claude 没有返回文本内容';
-        contentDiv.textContent = wrapper.dataset.raw;
-        contentDiv.style.display = 'block';
-    }
-    if (Number.isFinite(outputTokens)) {
-        const elapsed = Math.max((Date.now() - startTime) / 1000, 0.01);
-        const stats = document.createElement('span');
-        stats.className = 'token-stats-item';
-        stats.textContent = `${outputTokens} tokens | ${(outputTokens / elapsed).toFixed(2)} tokens/s`;
-        wrapper.querySelector('.contentcalc')?.prepend(stats);
-    }
-    renderMathAndCode(contentDiv);
-    updateAssistantCollapse(wrapper, true);
-    scrollToBottom();
-    return streamError ? '' : responseId;
+function appendClaudeReply(reply) {
+    const content = reply.items.filter(Boolean);
+    if (!content.length) return;
+    bindClaudeItem(reply.wrapper, currentClaudeMessages.length);
+    currentClaudeMessages.push({role: 'assistant', content});
 }

@@ -85,6 +85,43 @@ function normalizeModelFormat(format) {
     return ['responses', 'claude', 'gemini'].includes(format) ? format : 'completions';
 }
 
+async function readChatStream(response, format, reply, chat) {
+    if (response.headers.get('content-type')?.includes('application/json')) {
+        const data = await parseGpt5Json(response);
+        throw new Error(data.message || '服务器没有返回流式响应');
+    }
+    const readEvent = {
+        completions: readCompletionsEvent,
+        responses: readResponsesEvent,
+        claude: readClaudeEvent,
+        gemini: readGeminiEvent
+    }[format];
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let done = false;
+    while (!done) {
+        const chunk = await reader.read();
+        done = chunk.done;
+        if (chat !== activeChat) continue;
+        buffer += done ? decoder.decode() + '\n' : decoder.decode(chunk.value, {stream: true});
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            let event;
+            try { event = JSON.parse(payload); } catch { continue; }
+            if (event.error || event.type === 'error' || event.type === 'response.failed') {
+                throw new Error(event.error?.message || event.response?.error?.message || event.message || '请求失败');
+            }
+            readEvent(event, reply);
+        }
+        reply.update();
+    }
+}
+
 function updateModelCompatibilityWarning() {
     const warning = document.getElementById('modelCompatibilityWarning');
     const modelName = document.getElementById('selectButton')?.textContent;
@@ -543,15 +580,13 @@ async function fetchGpt5History(id) {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({con_id: id})
     });
-    const data = await parseGpt5Json(response);
-    syncChatTitle(id, data.name);
-    return data;
+    return parseGpt5Json(response);
 }
 
 async function selectHistoryChat(id, updateUrl = true, owned = true) {//选择并载入历史对话
     if (id === currentChatId) return;
-    currentChatId = id;
-    currentChatOwned = owned;
+    const chat = resetChat(id, owned);
+    changePending(chat, 1);
     if (updateUrl) updateUrlParam(id);
     document.querySelectorAll('.history-item').forEach(el => el.classList.toggle('active', el.dataset.id === id));
     const chatBox = document.getElementById('chatBox');
@@ -560,15 +595,13 @@ async function selectHistoryChat(id, updateUrl = true, owned = true) {//选择�
 
     try {
         const data = await fetchGpt5History(id);
+        if (chat !== activeChat) return;
         currentChatFormat = normalizeModelFormat(data.format);
         updateModelCompatibilityWarning();
         if (currentChatFormat === 'responses') renderResponsesHistory(data);
         else if (currentChatFormat === 'claude') renderClaudeHistory(data);
         else if (currentChatFormat === 'gemini') renderGeminiHistory(data);
-        else {
-            currentResponsesInput = [];
-            renderGpt5History(data);
-        }
+        else renderGpt5History(data);
         
         renderMathAndCode(chatBox);
         scrollToBottom();
@@ -578,8 +611,13 @@ async function selectHistoryChat(id, updateUrl = true, owned = true) {//选择�
         
         updateHeaderButtons();
     } catch (error) {
+        if (chat !== activeChat) return;
+        currentChatId = null;
+        updateHeaderButtons();
         chatBox.innerHTML = '<div class="history-loading" style="color:red"></div>';
         chatBox.firstElementChild.textContent = error.message || '加载历史聊天失败，请重试！';
+    } finally {
+        changePending(chat, -1);
     }
 }
 async function deleteHistoryChat(id) {//删除历史对话

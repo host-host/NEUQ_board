@@ -17,6 +17,13 @@ function isResponsesToolOutput(item) {
     return item?.type === 'custom_tool_call_output' || item?.type === 'function_call_output';
 }
 
+function omitResponseToolDeclarations(key, value) {
+    if (key === 'tools' && this.type === 'tool_search_output') return [];
+    if (Array.isArray(value)) return value.filter(item => item?.type !== 'additional_tools');
+    if (value?.type === 'additional_tools') return undefined;
+    return value;
+}
+
 function responsesToolOutputText(item) {
     if (!item) return '';
     if (typeof item.output === 'string') return item.output;
@@ -97,45 +104,10 @@ function responsesToolTrace(item) {
     return traces.map(trace => `${trace.title}: ${trace.detail}`).join('  •  ');
 }
 
-function responseRenderableEntries(input) {
-    const entries = [];
-    input.forEach((item, index) => {
-        if (item?.role === 'user' || item?.role === 'assistant' || isResponsesToolCall(item)) {
-            entries.push({item, index});
-        }
-    });
-    return entries;
-}
-
-function rebindResponsesDomItems() {
-    const wrappers = [...document.querySelectorAll('.chat-message-wrapper')];
-    const entries = responseRenderableEntries(currentResponsesInput);
-    const validIndexes = new Set(entries.map(entry => entry.index));
-    const usedIndexes = new Set();
-    wrappers.forEach(wrapper => {
-        const index = Number(wrapper.dataset.responseInputIndex);
-        if (Number.isInteger(index) && validIndexes.has(index)) usedIndexes.add(index);
-        else delete wrapper.dataset.responseInputIndex;
-    });
-    wrappers.filter(wrapper => wrapper.dataset.responseInputIndex === undefined).forEach(wrapper => {
-        const role = wrapper.dataset.role;
-        const entry = entries.find(candidate => {
-            if (usedIndexes.has(candidate.index)) return false;
-            const candidateRole = candidate.item.role || 'assistant';
-            return candidateRole === role;
-        });
-        if (!entry) return;
-        bindResponseItem(wrapper, entry.index);
-        usedIndexes.add(entry.index);
-    });
-}
-
 function renderResponsesHistory(data) {
     const chatBox = document.getElementById('chatBox');
     chatBox.innerHTML = '';
-    currentResponsesInput = Array.isArray(data.content)
-        ? JSON.parse(JSON.stringify(data.content))
-        : [];
+    currentResponsesInput = Array.isArray(data.content) ? data.content : [];
     const toolOutputs = new Map();
     currentResponsesInput.forEach((item, index) => {
         if (!isResponsesToolOutput(item)) return;
@@ -197,114 +169,29 @@ function renderResponsesHistory(data) {
     });
 }
 
-async function refreshResponsesState(id) {
-    const data = await fetchGpt5History(id);
-    if (data.format !== 'responses') throw new Error('会话格式与 Responses 请求不一致');
-    currentResponsesInput = Array.isArray(data.content)
-        ? JSON.parse(JSON.stringify(data.content))
-        : [];
-    rebindResponsesDomItems();
-    return data;
+function readResponsesEvent(event, reply) {
+    const type = event.type;
+    reply.id = event.response?.id || event.response_id || reply.id;
+    if (type === 'response.output_text.delta' || type === 'response.refusal.delta') {
+        reply.text += event.delta || '';
+    } else if (type === 'response.output_text.done') {
+        reply.text ||= event.text || '';
+    } else if (type === 'response.reasoning_summary_text.delta' || type === 'response.reasoning_text.delta') {
+        reply.reasoning += event.delta || '';
+    } else if (type === 'response.output_item.done' && event.item) {
+        reply.items.push(event.item);
+    } else if (type === 'response.completed') {
+        reply.tokens = event.response?.usage?.output_tokens;
+        if (!reply.items.length && Array.isArray(event.response?.output)) reply.items = event.response.output;
+    }
 }
 
-async function callResponsesStreamingApi(response, wrapper, contentDiv, thinkTextarea, startTime) {
-    let rawContent = '';
-    let streamError = null;
-    let responseId = '';
-    try {
-        const contentType = response.headers.get('content-type');
-        if (!response.ok || !contentType?.includes('text/event-stream')) {
-            const text = await response.text();
-            throw new Error(text || `请求失败（HTTP ${response.status}）`);
-        }
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
-        let hasRenderedContent = false;
-        while (true) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, {stream: true});
-            const lines = buffer.split('\n');
-            buffer = lines.pop();
-            for (const line of lines) {
-                const trimmedLine = line.trim();
-                if (!trimmedLine.startsWith('data:')) continue;
-                const payload = trimmedLine.slice(5).trim();
-                if (!payload || payload === '[DONE]') continue;
-                let event;
-                try { event = JSON.parse(payload); }
-                catch (error) {
-                    console.error('解析 Responses 流式 JSON 出错:', error);
-                    continue;
-                }
-                const eventResponse = event.response || {};
-                if (!responseId) responseId = eventResponse.id || event.response_id || '';
-                const type = event.type || '';
-                if (type === 'response.output_text.delta' && typeof event.delta === 'string') {
-                    rawContent += event.delta;
-                    wrapper.dataset.raw = rawContent;
-                    contentDiv.innerHTML = safeParseMarkdown(rawContent);
-                    contentDiv.style.display = 'block';
-                    if (!hasRenderedContent) {
-                        hasRenderedContent = true;
-                        const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
-                        const thinkHeader = thinkTextarea.previousElementSibling;
-                        if (thinkTextarea.value) {
-                            thinkTextarea.style.display = 'none';
-                            if (thinkHeader) thinkHeader.textContent = `▶ 思考过程 (耗时 ${elapsed} 秒)`;
-                        }
-                    }
-                } else if (type === 'response.output_text.done' && !rawContent && typeof event.text === 'string') {
-                    rawContent = event.text;
-                    wrapper.dataset.raw = rawContent;
-                    contentDiv.innerHTML = safeParseMarkdown(rawContent);
-                    contentDiv.style.display = 'block';
-                } else if (type === 'response.refusal.delta' && typeof event.delta === 'string') {
-                    rawContent += event.delta;
-                    wrapper.dataset.raw = rawContent;
-                    contentDiv.textContent = rawContent;
-                    contentDiv.style.display = 'block';
-                } else if ((type === 'response.reasoning_summary_text.delta' ||
-                            type === 'response.reasoning_text.delta') && typeof event.delta === 'string') {
-                    const thinkHeader = thinkTextarea.previousElementSibling;
-                    if (thinkHeader) thinkHeader.style.display = 'flex';
-                    thinkTextarea.style.display = 'block';
-                    thinkTextarea.value += event.delta;
-                    resizeThinkTextarea(thinkTextarea);
-                } else if (type === 'response.completed') {
-                    responseId = eventResponse.id || responseId;
-                    const tokens = eventResponse.usage?.output_tokens;
-                    if (Number.isFinite(tokens)) {
-                        const elapsed = Math.max((Date.now() - startTime) / 1000, 0.01);
-                        const stats = document.createElement('span');
-                        stats.className = 'token-stats-item';
-                        stats.textContent = `${tokens} tokens | ${(tokens / elapsed).toFixed(2)} tokens/s`;
-                        wrapper.querySelector('.contentcalc')?.prepend(stats);
-                    }
-                } else if (type === 'error' || type === 'response.failed') {
-                    const message = event.error?.message || eventResponse.error?.message || event.message;
-                    streamError = new Error(message || 'Responses API 请求失败');
-                }
-            }
-        }
-    } catch (error) {
-        streamError = error;
+function appendResponsesReply(reply) {
+    if (reply.text && !reply.items.some(item => item.role === 'assistant')) {
+        reply.items.push({role: 'assistant', content: reply.text});
     }
-    if (streamError) {
-        const message = rawContent
-            ? `${rawContent}\n\n${streamError.message}`
-            : streamError.message;
-        wrapper.dataset.raw = message;
-        contentDiv.innerHTML = safeParseMarkdown(message);
-        contentDiv.style.display = 'block';
-    } else if (!rawContent.trim()) {
-        wrapper.dataset.raw = '服务器没有返回文本内容';
-        contentDiv.textContent = wrapper.dataset.raw;
-        contentDiv.style.display = 'block';
+    for (const item of reply.items) {
+        if (item.role === 'assistant') bindResponseItem(reply.wrapper, currentResponsesInput.length);
+        currentResponsesInput.push(item);
     }
-    renderMathAndCode(contentDiv);
-    updateAssistantCollapse(wrapper, true);
-    scrollToBottom();
-    return streamError ? '' : responseId;
 }

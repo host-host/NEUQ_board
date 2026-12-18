@@ -60,8 +60,7 @@ function appendNewGeminiContents(wrappers) {
 function renderGeminiHistory(data) {
     const chatBox = document.getElementById('chatBox');
     chatBox.innerHTML = '';
-    currentGeminiContents = Array.isArray(data.content)
-        ? JSON.parse(JSON.stringify(data.content)) : [];
+    currentGeminiContents = Array.isArray(data.content) ? data.content : [];
     currentGeminiContents.forEach((content, contentIndex) => {
         const parts = Array.isArray(content?.parts) ? content.parts : [];
         if (content?.role === 'user') {
@@ -120,88 +119,26 @@ function removeGeminiHistoryItem(wrapper) {
     });
 }
 
-async function refreshGeminiState(id) {
-    const data = await fetchGpt5History(id);
-    if (data.format !== 'gemini') throw new Error('会话格式与 Gemini generateContent 不一致');
-    renderGeminiHistory(data);
-    renderMathAndCode(document.getElementById('chatBox'));
-    return data;
-}
-
-async function callGeminiStreamingApi(response, wrapper, contentDiv, thinkTextarea, startTime) {
-    let responseId = '';
-    let rawContent = '';
-    let streamError = null;
-    let buffer = '';
-    let outputTokens = null;
-    const nativeParts = [];
-    try {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        while (true) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, {stream: true});
-            const lines = buffer.split('\n');
-            buffer = lines.pop();
-            for (const line of lines) {
-                if (!line.trim().startsWith('data:')) continue;
-                const payload = line.trim().slice(5).trim();
-                if (!payload) continue;
-                let event;
-                try { event = JSON.parse(payload); } catch (error) { continue; }
-                if (event.error) {
-                    streamError = new Error(event.error.message || 'Gemini API 请求失败');
-                    continue;
-                }
-                responseId = event.responseId || responseId;
-                const parts = event.candidates?.[0]?.content?.parts || [];
-                parts.forEach(part => {
-                    const copy = JSON.parse(JSON.stringify(part));
-                    const previous = nativeParts[nativeParts.length - 1];
-                    if (typeof copy.text === 'string' && typeof previous?.text === 'string' &&
-                        Boolean(copy.thought) === Boolean(previous.thought)) previous.text += copy.text;
-                    else if (copy.functionCall && previous?.functionCall) nativeParts[nativeParts.length - 1] = copy;
-                    else if (copy.thoughtSignature && previous?.thoughtSignature) nativeParts[nativeParts.length - 1] = copy;
-                    else nativeParts.push(copy);
-                    if (typeof part.text !== 'string') return;
-                    if (part.thought) {
-                        thinkTextarea.previousElementSibling.style.display = 'flex';
-                        thinkTextarea.style.display = 'block';
-                        thinkTextarea.value += part.text;
-                        resizeThinkTextarea(thinkTextarea);
-                    } else rawContent += part.text;
-                });
-                if (rawContent) {
-                    wrapper.dataset.raw = rawContent;
-                    contentDiv.innerHTML = safeParseMarkdown(rawContent);
-                    contentDiv.style.display = 'block';
-                }
-                outputTokens = event.usageMetadata?.candidatesTokenCount ?? outputTokens;
+function readGeminiEvent(event, reply) {
+    reply.id = event.responseId || reply.id;
+    reply.tokens = event.usageMetadata?.candidatesTokenCount ?? reply.tokens;
+    for (const part of event.candidates?.[0]?.content?.parts || []) {
+        const previous = reply.items.at(-1);
+        if (typeof part.text === 'string') {
+            if (part.thought) reply.reasoning += part.text;
+            else reply.text += part.text;
+            if (typeof previous?.text === 'string' && Boolean(previous.thought) === Boolean(part.thought)
+                && !part.thoughtSignature && !part.thought_signature) {
+                previous.text += part.text;
+                continue;
             }
         }
-    } catch (error) { streamError = error; }
-    if (!streamError && nativeParts.length > 0)
-        currentGeminiContents.push({role: 'model', parts: nativeParts});
-    if (streamError) {
-        const text = rawContent ? `${rawContent}\n\n${streamError.message}` : streamError.message;
-        wrapper.dataset.raw = text;
-        contentDiv.textContent = text;
-        contentDiv.style.display = 'block';
-    } else if (!rawContent) {
-        wrapper.dataset.raw = 'Gemini 没有返回文本内容';
-        contentDiv.textContent = wrapper.dataset.raw;
-        contentDiv.style.display = 'block';
+        reply.items.push(part);
     }
-    if (Number.isFinite(outputTokens)) {
-        const elapsed = Math.max((Date.now() - startTime) / 1000, 0.01);
-        const stats = document.createElement('span');
-        stats.className = 'token-stats-item';
-        stats.textContent = `${outputTokens} tokens | ${(outputTokens / elapsed).toFixed(2)} tokens/s`;
-        wrapper.querySelector('.contentcalc')?.prepend(stats);
-    }
-    renderMathAndCode(contentDiv);
-    updateAssistantCollapse(wrapper, true);
-    scrollToBottom();
-    return streamError ? '' : responseId;
+}
+
+function appendGeminiReply(reply) {
+    if (!reply.items.length) return;
+    bindGeminiItem(reply.wrapper, currentGeminiContents.length);
+    currentGeminiContents.push({role: 'model', parts: reply.items});
 }
