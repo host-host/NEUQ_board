@@ -1081,14 +1081,22 @@
         document.querySelectorAll('.provider-exchange-rate').forEach(element => {
             element.textContent = dollar2cny > 0 ? `实时汇率(1$=${dollar2cny}¥)` : '实时汇率暂不可用';
         });
-        const entries = Object.entries(state.models.model || {}).map(([name, config]) => ({name, config, providers: availableProviders(config)})).filter(item => item.providers.length || state.account.selected_provider?.[item.name]);
+        const models = Object.entries(state.models.model || {}).map(([name, config]) => ({
+            name, config, providers: availableProviders(config), owner: (typeof config?.owner === 'string' && config.owner.trim()) || '其他'
+        })).filter(item => item.providers.length || state.account.selected_provider?.[item.name]);
+        const ownerFilter = $('modelOwner');
+        const selectedOwner = ownerFilter.value;
+        const owners = new Set(models.map(item => item.owner));
+        ownerFilter.replaceChildren(new Option('全部厂商', ''), ...Array.from(owners, owner => new Option(owner, owner)));
+        if (owners.has(selectedOwner)) ownerFilter.value = selectedOwner;
+        const entries = ownerFilter.value ? models.filter(item => item.owner === ownerFilter.value) : models;
         const textCount = entries.filter(item => supportsModelType(item.config, 'text')).length;
         $('textModelCount').textContent = String(textCount);
         $('imageModelCount').textContent = String(entries.filter(item => supportsModelType(item.config, 'image')).length);
         $('modelCount').textContent = String(entries.length);
         const query = $('modelSearch').value.trim().toLocaleLowerCase();
         const visible = entries.filter(item => supportsModelType(item.config, state.modelType) && item.name.toLocaleLowerCase().includes(query));
-        if (!visible.length) return showMessage('providerState', query ? '没有找到匹配的模型，试试其他关键词。' : '暂无可用的模型。');
+        if (!visible.length) return showMessage('providerState', query || ownerFilter.value ? '没有找到匹配的模型，试试其他筛选条件。' : '暂无可用的模型。');
         $('providerState').hidden = true;
         $('providerTable').hidden = false;
         visible.forEach(({name, config, providers}) => {
@@ -1668,6 +1676,7 @@
         });
     }
     $('modelSearch').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderProviders, 180); });
+    $('modelOwner').addEventListener('change', renderProviders);
     document.querySelectorAll('[data-model-type]').forEach(button => button.addEventListener('click', () => {
         state.modelType = button.dataset.modelType;
         document.querySelectorAll('[data-model-type]').forEach(item => {

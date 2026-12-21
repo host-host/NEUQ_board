@@ -1089,6 +1089,20 @@ body, html {
     flex-wrap: wrap;
 }
 
+.model-owner-group { width: 100%; min-width: 0; }
+.model-owner-group + .model-owner-group {
+    margin-top: 6px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color);
+}
+.model-owner-group h4 {
+    width: 100%;
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
 .model-options button {
     max-width: 100%;
     overflow-wrap: anywhere;

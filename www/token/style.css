@@ -246,6 +246,8 @@ main:has(#credentialsPage:not([hidden]), #modelsPage:not([hidden]), #historyPage
 .key-details p { margin: 0; padding: 0 16px 14px; }
 .provider-heading { padding: 25px 28px; }
 .provider-heading .availability-highlight { color: var(--accent-hover); font-weight: 700; }
+.model-filters { display: flex; gap: 10px; min-width: 0; }
+.model-filters select { max-width: 45%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--background); color: var(--ink); font-size: 14px; }
 .search-field { display: flex; align-items: center; gap: 9px; padding: 7px 12px; color: #57534e; border: 1px solid var(--line); border-radius: 7px; background: var(--background); }
 .search-field input { min-width: 0; width: 160px; background: transparent; border: 0; font-size: 14px; color: var(--ink); padding: 3px 0; }
 input::placeholder { color: var(--muted); }
@@ -495,7 +497,8 @@ dialog::backdrop { background: #1c191755; backdrop-filter: blur(3px); }
     .key-footer { gap: 12px; flex-wrap: wrap; }
     .key-footer .button { padding: 8px 12px; }
     .provider-heading { padding: 20px; flex-wrap: wrap; gap: 17px; }
-    .search-field { width: 100%; }
+    .model-filters { width: 100%; }
+    .search-field { flex: 1; min-width: 0; }
     .search-field input { width: 100%; }
     .provider-tabs { padding: 0 20px; gap: 18px; flex-wrap: wrap; }
     .provider-tabs > span { width: 100%; margin: -12px 0 0; padding-bottom: 9px; }

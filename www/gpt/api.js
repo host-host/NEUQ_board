@@ -342,12 +342,24 @@ async function fetchModels() {//获取 AI 模型列表
         const container = document.getElementById('modelsContainer');
         container.innerHTML = '';
         const accessibleModels = [...modelCatalog.values()].filter(model => availableModelVariants(model.name).length > 0);
+        const groups = new Map();
         for (const model of accessibleModels) {
+            const owner = configs.model[model.name].owner;
+            const label = (typeof owner === 'string' && owner.trim()) || '其他';
+            if (!groups.has(label)) {
+                const group = document.createElement('div');
+                group.className = 'model-options model-owner-group';
+                const heading = document.createElement('h4');
+                heading.textContent = label;
+                group.appendChild(heading);
+                groups.set(label, group);
+                container.appendChild(group);
+            }
             const button = document.createElement('button');
             button.type = 'button';
             button.textContent = model.name;
             button.onclick = () => selectModelInPicker(model.name);
-            container.appendChild(button);
+            groups.get(label).appendChild(button);
         }
         const defaultModel = accessibleModels[0];
         if (defaultModel) setSelectedModel(defaultModel.name);

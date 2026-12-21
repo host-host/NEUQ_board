@@ -730,7 +730,7 @@ void gpt5_models(http_para* a) {
         item.insert_nocpy("id",entry.key().valuestring());
         item.insert_nocpy("object","model");
         item.insert_nocpy("created",0);
-        item.insert_nocpy("owned_by","neuqboard");
+        item.insert("owned_by",model["owner"].valuestring());
         data.push_back_nocpy(item);
     }
     json_mut response=config_doc.make_object();
