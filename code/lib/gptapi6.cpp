@@ -551,6 +551,28 @@ static void gpt6_chat_res2recon(json_mut request){
         if(item.has("tool_calls")&&!item.has("reasoning_content"))item.insert("reasoning_content","");
     }
 }
+static void gpt6_claude_tool_thinking(json_mut request){
+    if(request["thinking"]["type"]=="disabled")return;
+    for(json_arr_iter messages(request["messages"]);messages.next();){
+        json_mut message=messages.value(),content=message["content"];
+        if(!(message["role"]=="assistant")||!content.IsArray())continue;
+        bool has_tool=false,has_thinking=false;
+        json_mut empty{nullptr,request.f};
+        for(json_arr_iter parts(content);parts.next();){
+            json_mut part=parts.value(),type=part["type"];
+            if(type=="tool_use")has_tool=true;
+            if(type=="redacted_thinking")has_thinking=true;
+            if(type=="thinking"){
+                const char* text=part["thinking"].valuestring();
+                if(text[strspn(text," \t\r\n")]||*part["signature"].valuestring())has_thinking=true;
+                else empty=part;
+            }
+        }
+        if(!has_tool||has_thinking)continue;
+        if(empty)empty.put_nocpy("thinking","tool call");
+        else content.push_front_nocpy(request.f->parse(R"({"type":"thinking","thinking":"tool call"})"));
+    }
+}
 static bool gpt6_responses_reasoning(json_mut item){
     json_mut content=item["content"];
     if(content&&!content.IsNull()&&!content.IsArray())return false;
@@ -697,6 +719,7 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
     }
     if(realf=="completions"&&conf["responses_sum2rea"]==true)gpt6_chat_res2recon(u);
     if(realf=="responses"&&conf["responses_sum2rea"]==true)gpt6_responses_sum2rea(u);//deepseek特例，需要 return the reasoning_content
+    if(realf=="claude"&&conf["responses_sum2rea"]==true)gpt6_claude_tool_thinking(u);
     if(realf=="completions"&&u["stream"]==true){
         if(!u["stream_options"].IsObject())u.put_nocpy("stream_options",doc.make_object());
         u["stream_options"].put_nocpy("include_usage",true);

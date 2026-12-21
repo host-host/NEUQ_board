@@ -276,7 +276,6 @@ function renderProviderOptions() {
     options.replaceChildren();
     if (!variants.length) return;
     const providers = new Set(['', ...variants.map(variant => variant.provider)]);
-    const official = ['openai', 'google-ai-studio', 'anthropic'].filter(provider => providers.has(provider));
     const defaultProvider = defaultProviders[name];
     for (const provider of providers) {
         const row = document.createElement('div');
@@ -290,13 +289,9 @@ function renderProviderOptions() {
             focusPickerPage('providerOptions');
         };
         row.appendChild(button);
-        let note = '';
-        if (!provider && typeof defaultProvider === 'string' && defaultProvider) note = `(${defaultProvider})`;
-        else if (provider === 'auto' && official.length) note = `不一定能和${official.join('、')}混用`;
-        else if (official.includes(provider)) note = '直接转发到官方';
-        if (note) {
+        if (!provider && typeof defaultProvider === 'string' && defaultProvider) {
             const text = document.createElement('small');
-            text.textContent = note;
+            text.textContent = `(${defaultProvider})`;
             row.appendChild(text);
         }
         options.appendChild(row);
