@@ -123,7 +123,7 @@ static json_mut admin_log_json(json_doc& doc,const admin_log_cursor& cursor){
 void admin_log_list(http_para* a){
     user_* p=getuser(a->get);
     if(!p)return http_send(a,H401 Hjson Hc0,"{\"error\":{\"message\":\"Please log in first.\"}}",0);
-    if(!(p->admin&2))return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"Permission denied.\"}}",0);
+    if(!(p->admin&(2|4)))return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"Permission denied.\"}}",0);
     json_doc doc(a->get+a->n,a->m);
     json_const req=doc,start=req["start"];
     json_mut end=doc.make_object(),items=doc.make_array();
