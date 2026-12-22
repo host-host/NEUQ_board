@@ -456,6 +456,16 @@ void gpt6_parse_image(gpt6_ret* ans,string& tmp,bool issse) {
         gpt6_mark_first(ans);
     }
 }
+static void gpt6_parse_video(gpt6_ret* ans,string& body,bool issse){
+    if(issse)return;
+    json_doc res(body.data(),body.size());
+    if(auto cost=res["usage"]["cost"];cost.IsNumber())ans->upstream_cost_usd=cost.valuedouble();
+    gpt6_set_info(ans,res["error"]);
+    ans->response_id=res["id"].valuestring();
+    if(ans->response_id.empty())return;
+    gpt6_mark_first(ans);
+    if(res["status"]=="completed")ans->used_tokens=1;
+}
 void gpt6_parse2(gpt6_ret* ans,string &tmp,bool issse){
     const char* format=ans->req.format;
     if(strcmp(format,"responses")==0)gpt6_parse_responses(ans,tmp,issse);
@@ -463,6 +473,7 @@ void gpt6_parse2(gpt6_ret* ans,string &tmp,bool issse){
     if(strcmp(format,"claude")==0)gpt6_parse_claude(ans,tmp,issse);
     if(strcmp(format,"gemini")==0)gpt6_parse_gemini(ans,tmp,issse);
     if(strcmp(format,"image")==0)gpt6_parse_image(ans,tmp,issse);
+    if(strcmp(format,"video")==0||strcmp(format,"video_ask")==0)gpt6_parse_video(ans,tmp,issse);
     if(ans->req.a)ans->ca+=tmp;
 }
 void gpt6_parse(gpt6_ret* ans,string tmp,bool issse){//处理 append used_tokens input output cache makecache first response_id
@@ -683,9 +694,9 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
     if(realf.empty())realf=format;
     if(conf.has("url_claude")&&realf=="claude")url=conf["url_claude"].valuestring();//单独适配deepseek的两种格式url不同
     struct curl_slist* headers=curl_slist_append(0,"Content-Type: application/json");
-    if(realf=="responses"||realf=="completions"||realf=="image")Authorization="Authorization: Bearer "+Authorization;
     if(realf=="claude")Authorization="x-api-key: "+Authorization;
-    if(realf=="gemini")Authorization="x-goog-api-key: "+Authorization;
+    else if(realf=="gemini")Authorization="x-goog-api-key: "+Authorization;
+    else Authorization="Authorization: Bearer "+Authorization;
     headers=curl_slist_append(headers,Authorization.c_str());
     if(realf=="claude")headers=curl_slist_append(headers,"anthropic-version: 2023-06-01");
     if(!url.empty()&&url.back()=='/')url.pop_back();
@@ -693,6 +704,8 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
     if(realf=="completions")url+="/v1/chat/completions";
     if(realf=="claude")url+="/v1/messages";
     if(realf=="image")url+="/v1/images/generations";
+    if(realf=="video")url+="/v1/videos";
+    if(realf=="video_ask")url=url+"/v1/videos/"+model;//model为任务号
     if(realf=="gemini")url=url+"/v1beta/models/"+model+":streamGenerateContent?alt=sse";
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());
     json_doc doc;
@@ -785,14 +798,14 @@ gpt6_ret gpt6_work3(const gpt6_req& req){
         curl_easy_setopt(curl,CURLOPT_POSTFIELDSIZE_LARGE,(curl_off_t)len);
         curl_easy_setopt(curl,CURLOPT_READFUNCTION,gpt6_read);
         curl_easy_setopt(curl,CURLOPT_READDATA,&upload);
-    }else curl_easy_setopt(curl,CURLOPT_POSTFIELDS,"null");
+    }else if(realf!="video_ask")curl_easy_setopt(curl,CURLOPT_POSTFIELDS,"null");//video_ask为GET
     curl_easy_setopt(curl,CURLOPT_HEADERFUNCTION,gpt6header);
     curl_easy_setopt(curl,CURLOPT_HEADERDATA,&ans);
     curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,gpt6body);
     curl_easy_setopt(curl,CURLOPT_WRITEDATA,&ans);
     curl_easy_setopt(curl,CURLOPT_ERRORBUFFER,curl_error);
     curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,60L);
-    curl_easy_setopt(curl,CURLOPT_TIMEOUT,3600L);
+    curl_easy_setopt(curl,CURLOPT_TIMEOUT,realf=="video_ask"?60L:3600L);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
     if(req.headsend){
         curl_easy_setopt(curl,CURLOPT_XFERINFOFUNCTION,gpt6_alive);

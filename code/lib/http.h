@@ -9,6 +9,7 @@ extern "C"{
 #endif
 
 #define Hok   "HTTP/1.1 200 OK\r\n"
+#define H202  "HTTP/1.1 202 Accepted\r\n"
 #define H400  "HTTP/1.1 400 Bad Request\r\n"
 #define H401  "HTTP/1.1 401 Unauthorized\r\n"
 #define H402  "HTTP/1.1 402 Payment Required\r\n"

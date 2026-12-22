@@ -65,6 +65,12 @@ int main() {
     http_add(&a,"POST /v1/images/generations?",gpt5_image_generations);
     http_add(&a,"POST /api/v1/images/generations ",gpt5_image_generations);
 
+    http_add(&a,"POST /v1/videos ",gpt5_videos);
+    http_add(&a,"POST /v1/videos?",gpt5_videos);
+    http_add(&a,"POST /api/v1/videos ",gpt5_videos);
+    http_add(&a,"GET /v1/videos/",gpt5_video_query);
+    http_add(&a,"GET /api/v1/videos/",gpt5_video_query);
+
     http_add(&a,"POST /v1/messages ",gpt5_claude_messages);
     http_add(&a,"POST /v1/messages?",gpt5_claude_messages);
     http_add(&a,"POST /v1/v1/messages ",gpt5_claude_messages);

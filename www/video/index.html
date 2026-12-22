@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI 视频 · NEUQ_board</title>
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/draw/style.css?v=0912v2">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="/"><img src="/favicon.ico" alt=""><span>NEUQ_board</span></a>
+        <nav>
+            <a href="/gpt">AI 助手</a><a href="/draw/">AI 画图</a>
+            <a class="active" href="/video/">AI 视频</a><a href="/token">控制台</a>
+        </nav>
+        <div class="account">
+            <span class="account-name" id="account">正在检查登录状态…</span>
+            <a class="text-button" id="login" href="/login" data-login-link hidden>登录</a>
+        </div>
+    </header>
+    <main class="page-shell">
+        <section class="intro">
+            <p class="eyebrow">VIDEO GENERATION</p>
+            <h1>生成视频</h1>
+            <p class="subtitle">描述画面、动作和镜头变化，也可以指定首尾帧。视频生成费用较高，提交前请核对参数和价格。</p>
+        </section>
+        <section class="workspace">
+            <form id="videoForm" class="control-card">
+                <div class="card-heading"><h2>创作设置</h2><span class="status-pill" id="price" aria-live="polite">正在加载…</span></div>
+                <div class="field-grid">
+                    <label class="field"><span>模型</span><select id="model" required></select></label>
+                    <label class="field"><span>Provider</span><select id="provider" required></select></label>
+                </div>
+                <label class="field"><span>提示词 <b>*</b></span>
+                    <textarea id="prompt" rows="5" required placeholder="例如：镜头跟随一只纸船漂过石桥，水面映出落日，镜头缓慢拉远。"></textarea>
+                </label>
+                <div class="field-grid">
+                    <label class="field"><span>时长（秒）<b>*</b></span><input id="duration" type="number" min="1" required placeholder="请输入秒数"></label>
+                    <label class="field"><span>分辨率</span><input id="resolution" list="resolutions" placeholder="模型默认"><datalist id="resolutions"></datalist></label>
+                    <label class="field"><span>画面比例</span><input id="ratio" placeholder="例如 16:9"></label>
+                    <label class="field"><span>生成音频</span><select id="audio"><option value="">模型默认</option><option value="yes">是</option><option value="no">否</option></select></label>
+                </div>
+                <p class="hint" id="rates" hidden></p>
+                <details class="advanced">
+                    <summary>首尾帧（可选）</summary>
+                    <label class="field"><span>首帧图片地址</span><input id="first_frame" type="url" pattern="https://.+" placeholder="https://"></label>
+                    <label class="field"><span>尾帧图片地址</span><input id="last_frame" type="url" pattern="https://.+" placeholder="https://"></label>
+                </details>
+                <button class="primary-button" id="submit" type="submit" disabled>生成视频</button>
+                <p id="notice" class="hint" role="status"></p>
+            </form>
+            <section class="result-card">
+                <div class="card-heading result-heading"><h2>生成结果</h2><a id="download" class="text-button" rel="noreferrer" target="_blank" hidden>打开 / 下载视频</a></div>
+                <div class="result-state">
+                    <video id="player" controls playsinline hidden style="width:100%;max-height:65vh;border-radius:12px"></video>
+                    <p id="status" role="status">提交后可在这里查看进度</p>
+                    <small id="detail"></small>
+                    <button class="text-button" type="button" id="resume" hidden>继续查询</button>
+                </div>
+                <p class="hint" id="job"></p>
+            </section>
+        </section>
+    </main>
+    <footer><a href="/token/">返回控制台</a></footer>
+    <script src="/auth.js?v=0910v2"></script>
+    <script src="app.js?v=1223v1"></script>
+</body>
+</html>

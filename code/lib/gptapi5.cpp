@@ -31,7 +31,7 @@ static_assert(sizeof(reslog)==376,"reslog size error");
 #define GPT5_TOKEN_C 1
 #define ll long long
 ndb2 content_db;//con_id -> content
-ndb2 index_db;//sha256(response_id) -> con_id
+ndb2 index_db;//sha256(response_id) -> con_id，sha256(video_userid_任务号) -> model\nprovider
 ndb2 history_db;//user_id -> history
 ndb2 provider_db;//userid_model -> preferred provider
 ndb2 cache_db;//sha256(userid,format,model,tools,system,messages前缀) -> cache_entry
@@ -364,7 +364,12 @@ double gpt5_cost(gpt6_ret* usage,json_mut price,reslog* rl) {//填充倍率和us
     double mul=price["multiply"].valuedouble();
     if(mul==0)mul=1;
     string format=price["format"].valuestring();
-    if(format=="openrouter")return usage->upstream_cost_usd*mul;
+    if(format=="openrouter"){
+        rl->type=1;
+        rl->multiply=usage->upstream_cost_usd*mul/0.3*1000000;
+        rl->useage=ceil(rl->multiply);
+        return usage->upstream_cost_usd*mul;
+    }
     if(format=="per"){
         mul*=price["input"].valuedouble();
         rl->type=1;
@@ -501,6 +506,7 @@ struct cache_entry{
     long long time,cache;
 };
 static int gpt5_cache_want(core_struct& c){
+    if(!c.array_name)return 0;
     json_const arr=c.req[c.array_name];
     if(!arr.IsArray())return 0;
     string head=(string)c.p->userid+c.format+"\n"+c.model;
@@ -523,6 +529,35 @@ static int gpt5_cache_want(core_struct& c){
     }
     return want;
 }
+static void gpt5_video_work(core_struct& core,gpt6_req& request){
+    if(core.b.response_id.empty()){
+        if(!core.b.issse)http_send(core.a,H502 Hjson Hc0,R"({"error":{"message":"未收到有效的视频任务号，请勿重复提交"}})",0);
+        return;
+    }
+    char hash[48];
+    insert2index_db(stringshatmp(hash,(string)"video_"+core.p->userid+"_"+core.b.response_id),core.model+"\n"+core.provider.provider);
+    close(core.a->cl);
+    core.a->cl=0;
+    string id=core.b.response_id;
+    gpt6_req ask=request;
+    ask.a=nullptr;
+    ask.message.val=nullptr;//查询不需要请求体
+    ask.model=id.c_str();
+    ask.format="video_ask";
+    long long first=core.b.first_ns,uploaded=core.b.upload_bytes;
+    time_t until=time(0)+3600;
+    for(;;){
+        json_doc status(core.b.body.data(),core.b.body.size());
+        bool video_pending=status["status"]=="pending"||status["status"]=="in_progress";
+        if(core.b.response_id==id&&status["status"].IsString()&&!video_pending)break;
+        if(time(0)>=until)break;
+        sleep(5);
+        core.b=gpt6_work3(ask);
+    }
+    core.b.req=request;//日志记录原请求的模型
+    if(first)core.b.first_ns=first;
+    core.b.upload_bytes=uploaded;
+}
 void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     string requested_provider;
     if(a->m>128*1024*1024)return ERROR(H400,"请求体太长了");
@@ -531,6 +566,20 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
     if(!user)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
     bool official=!memcmp(user->apikey2,key.c_str()+3,28);
     if(!official&&memcmp(user->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
+    if(strcmp(format,"video_ask")==0){
+        const char* begin=strstr(a->get,"/videos/")+8;
+        string id(begin,strcspn(begin,"? "));
+        char hash[48];
+        const char* saved=(const char*)ndb2_got(index_db,stringshatmp(hash,(string)"video_"+user->userid+"_"+id),0);//model\nprovider
+        if(!saved)return ERROR(H404,"视频任务不存在");
+        json_doc providers(PROVIDER_CONFIG);
+        gpt6_req request{json_const(providers)[strchr(saved,'\n')+1],{nullptr,&providers}};
+        request.a=a;
+        request.model=id.c_str();
+        request.format="video_ask";
+        gpt6_work3(request);
+        return;
+    }
     core_struct c(a,format,array_name,user,official);
     json_const providers=c.providers;
     c.model=gpt6_request_model(a,c.req,format);
@@ -557,13 +606,14 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         request.a=a;
         request.model=c.model.c_str();
         request.format=format;
-        request.send_before_first=c.provider_index+1==c.proret.providers.size();
+        request.send_before_first=c.provider_index+1==c.proret.providers.size()||strcmp(format,"video")==0;
         request.fakewant=c.want;
         request.hasmakecache=c.config["model"][c.model]["price"].has("makecache");
         request.isauto=c.proret.isauto;
         request.headsend=c.headsend;
         request.headsend_interval=c.headsend_interval;
         c.b=gpt6_work3(request);
+        if(strcmp(format,"video")==0)gpt5_video_work(c,request);
         c.headsend=c.b.req.headsend;
         c.b.start_ns=c.startns_p;
         c.startns_p=c.b.end_ns;
@@ -575,7 +625,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
                 gpt6_flush(&c.b);
             }
         }
-        if(!c.keeptitle&&c.b.send){//网页端阻塞到标题创建完成
+        if(!c.keeptitle&&c.b.send&&a->cl){//网页端阻塞到标题创建完成
             close(a->cl);
             a->cl=0;
         }
@@ -591,7 +641,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         gpt5_cost(&c.b,c.provider.price,&c.rl);//售价
         if(c.b.send==0)c.rl.useage=0;//渠道炸了，不收费
         ADD(&c.p->token_used,c.rl.useage);//加入用量
-        gpt4_adduseage(c.p->userid,c.model.c_str(),strcmp(format,"image")==0?0:c.b.used_tokens,c.rl.useage);
+        gpt4_adduseage(c.p->userid,c.model.c_str(),array_name?c.b.used_tokens:0,c.rl.useage);
         if(c.b.stable<2||c.b.stable>=1000)gpt4_addstable((c.model+"_"+c.provider.provider).c_str(),c.b.stable==1,&c.b,c.ori,c.cost,c.rl.useage);//稳定性统计
         gpt5_log(c);//写入个人日志
         // if(c.b.send&&c.b.stable==1)autotest_userok(c.model.c_str(),c.provider.provider.c_str());//自动测试顺延
@@ -700,6 +750,12 @@ void gpt5_gemini_generate_content(http_para* a) {
 }
 void gpt5_image_generations(http_para* a) {
     gpt5_coreapi(a,"image",nullptr);
+}
+void gpt5_videos(http_para* a){
+    gpt5_coreapi(a,"video",nullptr);
+}
+void gpt5_video_query(http_para* a){
+    gpt5_coreapi(a,"video_ask",nullptr);
 }
 void gpt5_models(http_para* a) {
     string key=gpt5_request_key(a);

@@ -43,7 +43,7 @@
     let providerPickerIndex = -1;
     let providerSearch = '';
     let providerSearchTime = 0;
-    const priceFormats = new Set(['per', 'token', 'normal', 'deepseek', 'lengthdouble']);
+    const priceFormats = new Set(['per', 'token', 'normal', 'deepseek', 'lengthdouble', 'openrouter']);
     const officialPriceFormat = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 10});
     const summaryPriceFormat = new Intl.NumberFormat('zh-CN', {maximumSignificantDigits: 3});
     const calculationPriceFormat = new Intl.NumberFormat('zh-CN', {maximumSignificantDigits: 6});
@@ -652,7 +652,11 @@
         return price;
     }
     function modelProviderPrice(config, id) {
-        return mergePrice(config.price, providerConfig(config, id)?.price);
+        const price = mergePrice(config.price, providerConfig(config, id)?.price);
+        const dollar2cny = numeric(state.models?.dollar2cny);
+        // openrouter 的 multiply 含汇率，rates 为人民币时需除回
+        if (price.format === 'openrouter' && price.dollar !== true && dollar2cny > 0) price.multiply = priceMultiplier(price) / dollar2cny;
+        return price;
     }
     function priceMultiplier(price, dollar2cny = 0) {
         const multiplier = Number.isFinite(price.multiply) && price.multiply !== 0 ? price.multiply : 1;
@@ -662,6 +666,7 @@
         if (price.format === 'deepseek') {
             return [{label: '非高峰', price, factor: 1}, {label: '高峰', price, factor: 2}];
         }
+        if (price.format === 'openrouter') return [{price: price.rates, factor: 1}];
         if (price.format === 'lengthdouble') {
             const threshold = tokens(price.length);
             return [{label: `≤ ${threshold} tokens`, price, factor: 1},
@@ -707,6 +712,10 @@
         if (!priceFormats.has(price?.format)) return '价格未配置';
         const multiplier = priceMultiplier(price);
         const format = amount => compact ? `¥${summaryPriceFormat.format(amount)}` : money(amount);
+        if (price.format === 'openrouter') {
+            const rates = Object.values(price.rates || {}).filter(Number.isFinite);
+            return rates.length ? `${format(Math.min(...rates) * multiplier)}/秒起` : '按实际用量计费';
+        }
         if (price.format === 'per' || price.format === 'token') {
             const amount = numeric(price.input) * multiplier;
             return price.format === 'per'
@@ -727,7 +736,7 @@
             return;
         }
         const currency = !site && price.dollar === true ? '$' : '¥';
-        const unit = price.format === 'per' ? `${currency}/次` : `${currency}/M tokens`;
+        const unit = price.format === 'per' ? `${currency}/次` : price.format === 'openrouter' ? `${currency}/秒` : `${currency}/M tokens`;
         const multiplier = priceMultiplier(price);
         const columns = priceColumns(price);
         const hasHourlyCache = columns.some(column => Number.isFinite(column.price?.makecache_1h));
@@ -735,6 +744,9 @@
         let note = '';
         if (price.format === 'per' || price.format === 'token') {
             fields = [['input', price.format === 'per' ? '每次调用' : '总 Token']];
+        } else if (price.format === 'openrouter') {
+            fields = Object.keys(price.rates || {}).map(resolution => [resolution, resolution]);
+            if (!fields.length) note = '按实际用量计费';
         } else {
             if (hasHourlyCache) {
                 fields[3] = ['makecache', '缓存写入（5 分钟）'];
@@ -930,8 +942,8 @@
         return button;
     }
     function supportsModelType(config, type) {
-        return Array.isArray(config?.format) && config.format.some(format => type === 'image'
-            ? format === 'image' : ['completions', 'responses', 'claude', 'gemini'].includes(format));
+        return Array.isArray(config?.format) && config.format.some(format => type === 'text'
+            ? ['completions', 'responses', 'claude', 'gemini'].includes(format) : format === type);
     }
     function syncProviderSelect(select) {
         const trigger = select.parentElement.querySelector('.provider-select-trigger');
@@ -1071,8 +1083,8 @@
         rows.replaceChildren();
         $('providerTable').hidden = true;
         $('modelCount').textContent = '—';
-        $('textModelCount').textContent = '0';
-        $('imageModelCount').textContent = '0';
+        const types = ['text', 'image', 'video'];
+        for (const type of types) $(`${type}ModelCount`).textContent = '0';
         if (state.accountStatus === 'login') return showMessage('providerState', '登录后选择模型的 Provider。', {login: true});
         if (state.accountStatus === 'error') return showMessage('providerState', '账户信息加载失败，暂时无法选择 Provider。', {error: true, retry: loadAccount});
         if (state.modelStatus === 'error') return showMessage('providerState', state.modelError, {error: true, retry: loadModels});
@@ -1090,9 +1102,7 @@
         ownerFilter.replaceChildren(new Option('全部厂商', ''), ...Array.from(owners, owner => new Option(owner, owner)));
         if (owners.has(selectedOwner)) ownerFilter.value = selectedOwner;
         const entries = ownerFilter.value ? models.filter(item => item.owner === ownerFilter.value) : models;
-        const textCount = entries.filter(item => supportsModelType(item.config, 'text')).length;
-        $('textModelCount').textContent = String(textCount);
-        $('imageModelCount').textContent = String(entries.filter(item => supportsModelType(item.config, 'image')).length);
+        for (const type of types) $(`${type}ModelCount`).textContent = String(entries.filter(item => supportsModelType(item.config, type)).length);
         $('modelCount').textContent = String(entries.length);
         const query = $('modelSearch').value.trim().toLocaleLowerCase();
         const visible = entries.filter(item => supportsModelType(item.config, state.modelType) && item.name.toLocaleLowerCase().includes(query));
@@ -1102,7 +1112,9 @@
         visible.forEach(({name, config, providers}) => {
             const row = node('div', 'provider-row');
             const info = node('div', 'model-info');
-            info.append(node('span', 'model-name', name));
+            const label = node(state.modelType === 'video' ? 'a' : 'span', 'model-name', name);
+            if (state.modelType === 'video') label.href = `/video/?model=${encodeURIComponent(name)}`;
+            info.append(label);
             if (typeof config.log === 'string' && config.log.trim()) info.append(createModelLogButton(name, config.log));
             if (priceFormats.has(config.price?.format)) info.append(createPriceButton(name));
             const select = node('select', 'provider-select');
@@ -1684,7 +1696,7 @@
             item.classList.toggle('active', active);
             item.setAttribute('aria-pressed', String(active));
         });
-        $('providerBilling').textContent = state.modelType === 'image' ? '单价：¥/次' : '单价：¥/M tokens';
+        $('providerBilling').textContent = {text: '单价：¥/M tokens', image: '单价：¥/次', video: '单价：¥/秒'}[state.modelType];
         renderProviders();
     }));
     const logObserver = new IntersectionObserver(entries => {

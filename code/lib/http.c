@@ -27,6 +27,7 @@ static inline ll readll(const char* a){
 const char* httpcode(int x){
     switch(x){
         case 200:return Hok;
+        case 202:return H202;
         case 400:return H400;
         case 401:return H401;
         case 402:return H402;
