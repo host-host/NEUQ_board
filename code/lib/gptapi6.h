@@ -31,6 +31,7 @@ struct gpt6_ret{
     long long makecache_1h;//makecache包含makecache_1h
     long long websearch;
     long long costcache,costmakecache,costmakecache_1h;//这才是上游真正的cache
+    double upstream_cost_usd=0;
     long long start_ns,first_ns,last_ns,end_ns;
     long long upload_bytes;//实际上传的请求体大小（压缩后）
     int curlcode;

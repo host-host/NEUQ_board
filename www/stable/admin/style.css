@@ -58,7 +58,7 @@ th:nth-child(n+6):not(:last-child), td:nth-child(n+6):not(:last-child) { text-al
 .error-detail { position:relative; min-width:48px; }
 .error-detail summary { color:var(--accent); cursor:pointer; list-style:none; }
 .error-detail summary::-webkit-details-marker { display:none; }
-.error-detail summary::after { content:'›'; display:inline-block; margin-left:5px; font-size:16px; line-height:10px; transition:transform .15s ease; }
+.error-detail summary::after { content:'\203A'; display:inline-block; margin-left:5px; font-size:16px; line-height:10px; transition:transform .15s ease; }
 .error-detail[open] summary::after { transform:rotate(90deg); }
 .error-detail pre { width:min(420px,70vw); margin:8px 0 2px; padding:10px; border:1px solid var(--line); border-radius:4px; background:#f5f5f4; color:#44403c; font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
 .token-breakdown-tooltip { position:fixed; z-index:100; width:196px; padding:10px 12px; border:1px solid #44403c; border-radius:6px; background:#292524; color:#fafaf9; box-shadow:0 10px 24px rgba(28,25,23,.22); font-size:12px; font-variant-numeric:tabular-nums; pointer-events:none; }

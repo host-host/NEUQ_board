@@ -363,8 +363,8 @@ double gpt5_cost(gpt6_ret* usage,json_mut price,reslog* rl) {//填充倍率和us
     rl->used_tokens=usage->used_tokens;
     double mul=price["multiply"].valuedouble();
     if(mul==0)mul=1;
-    // if(price["dollar"]==true)mul*=7;
     string format=price["format"].valuestring();
+    if(format=="openrouter")return usage->upstream_cost_usd*mul;
     if(format=="per"){
         mul*=price["input"].valuedouble();
         rl->type=1;

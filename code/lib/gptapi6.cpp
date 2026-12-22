@@ -127,6 +127,7 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
     };
     auto f=[](gpt6_ret* ans,json_mut t){
         if(!t)return;
+        if(auto cost=t["cost"];cost.IsNumber())ans->upstream_cost_usd=cost.valuedouble();
         ans->used_tokens=t["total_tokens"].valuedouble();
         ans->input=t["input_tokens"].valuedouble();//input包含cache
         ans->costcache=ans->cache=t["input_tokens_details"]["cached_tokens"].valuedouble();
@@ -141,8 +142,8 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
             t.replace_nocpy(t.f->parse(ttt));
         }
     };
-    if(issse&&resp.find("data: ")==0){
-        json_doc doc(resp.data()+6,resp.size()-6);
+    if(issse&&resp.find("data:")==0){
+        json_doc doc(resp.data()+5,resp.size()-5);
         json_mut a=doc;
         if(!a)return;
         string type=a["type"].valuestring();
@@ -151,7 +152,10 @@ void gpt6_parse_responses(gpt6_ret* ans,string& resp,bool issse){
         if(type=="response.output_text.delta")gpt6_mark_first(ans);
         if(type=="response.output_text.done")gpt6_mark_first(ans);
         if(type=="response.output_item.done")ans->append.push_back(a["item"]?a["item"]:doc.make_null());
-        if(type=="response.incomplete")gpt6_set_finish_reason(ans,a["response"]["incomplete_details"]["reason"].valuestring());
+        if(type=="response.incomplete"){
+            f(ans,a["response"]["usage"]);
+            gpt6_set_finish_reason(ans,a["response"]["incomplete_details"]["reason"].valuestring());
+        }
         if(type=="response.completed"){
             ans->finish_reason=(has_tool_call(a["response"]["output"])||has_tool_call(ans->append))?3:1;
             ans->response_id=a["response"]["id"].valuestring();
@@ -213,6 +217,7 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
      */
     auto f=[](gpt6_ret* ans,json_mut usage){
         if(!usage.IsObject())return;
+        if(auto cost=usage["cost"];cost.IsNumber())ans->upstream_cost_usd=cost.valuedouble();
         ans->input=max(ans->input,usage["prompt_tokens"].valuedouble());
         ans->output=max(ans->output,usage["completion_tokens"].valuedouble());
         ans->costcache=ans->cache=max(ans->costcache,usage["prompt_tokens_details"]["cached_tokens"].valuedouble());
@@ -227,8 +232,8 @@ void gpt6_parse_completions(gpt6_ret* ans,string& resp,bool issse){
             usage.replace_nocpy(usage.f->parse(ttt));
         }
     };
-    if(issse&&resp.find("data: ")==0){
-        json_doc doc(resp.data()+6,resp.size()-6);
+    if(issse&&resp.find("data:")==0){
+        json_doc doc(resp.data()+5,resp.size()-5);
         json_mut res=doc;
         if(!res.IsObject())return;
         gpt6_set_info(ans,res["error"]);
@@ -304,6 +309,7 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
     */
     auto f=[](gpt6_ret* ans,json_mut usage){
         if(!usage.IsObject())return;
+        if(auto cost=usage["cost"];cost.IsNumber())ans->upstream_cost_usd=cost.valuedouble();
         ll input=usage["input_tokens"].valuedouble();
         ans->output=max(ans->output,usage["output_tokens"].valuedouble());
         ans->costcache=ans->cache=usage["cache_read_input_tokens"].valuedouble();
@@ -322,8 +328,8 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
         }
     };
     json_doc& saved=*ans->append.f;
-    if(issse&&resp.find("data: ")==0){
-        json_doc doc(resp.data()+6,resp.size()-6);
+    if(issse&&resp.find("data:")==0){
+        json_doc doc(resp.data()+5,resp.size()-5);
         json_mut res=doc;
         if(!res)return;
         gpt6_set_info(ans,res["error"]);
@@ -382,17 +388,20 @@ void gpt6_parse_claude(gpt6_ret* ans,string& resp,bool issse){
 }
 void gpt6_parse_gemini(gpt6_ret* ans,string& tmp,bool issse){//未验证
     //暂不做faketoken
-    auto f=[](gpt6_ret* ans,json_mut usage){
+    auto f=[](gpt6_ret* ans,json_mut res){
+        if(auto cost=res["usage"]["cost"];cost.IsNumber())ans->upstream_cost_usd=cost.valuedouble();
+        json_mut usage=res["usageMetadata"];
         if(!usage.IsObject())return;
         ans->input=max(ans->input,usage["promptTokenCount"].valuedouble());
         ans->output=max(ans->output,usage["candidatesTokenCount"].valuedouble()+usage["thoughtsTokenCount"].valuedouble());
         ans->costcache=ans->cache=max(ans->cache,usage["cachedContentTokenCount"].valuedouble());
         ans->used_tokens=max(ans->used_tokens,usage["totalTokenCount"].valuedouble());
     };
-    if(issse&&tmp.find("data: ")==0){
-        json_doc doc(tmp.data()+6,tmp.size()-6);
+    if(issse&&tmp.find("data:")==0){
+        json_doc doc(tmp.data()+5,tmp.size()-5);
         json_mut res=doc;
         gpt6_set_info(ans,res["error"]);
+        f(ans,res);
         f(ans,res["usageMetadata"]);
         if(*res["responseId"].valuestring())ans->response_id=res["responseId"].valuestring();
         json_mut candidate=res["candidates"][(size_t)0];
@@ -419,6 +428,7 @@ void gpt6_parse_gemini(gpt6_ret* ans,string& tmp,bool issse){//未验证
             json_doc doc(tmp.data(),tmp.size());
             json_mut res=doc;
             gpt6_set_info(ans,res["error"]);
+            f(ans,res);
             f(ans,res["usageMetadata"]);
             ans->response_id=res["responseId"].valuestring();
             json_mut candidate=res["candidates"][(size_t)0];
@@ -438,6 +448,7 @@ void gpt6_parse_gemini(gpt6_ret* ans,string& tmp,bool issse){//未验证
 void gpt6_parse_image(gpt6_ret* ans,string& tmp,bool issse) {
     if(issse)return;//图像好像都是非流
     json_doc res(tmp.data(),tmp.size());
+    if(auto cost=res["usage"]["cost"];cost.IsNumber())ans->upstream_cost_usd=cost.valuedouble();
     gpt6_set_info(ans,res["error"]);
     if(res["data"]){
         ans->used_tokens=1;
