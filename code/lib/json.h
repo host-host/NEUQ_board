@@ -6,6 +6,8 @@
 #include <string>
 
 yyjson_mut_val *json_copy_const(yyjson_mut_doc *mdoc,const yyjson_doc *doc,const yyjson_val *src);
+yyjson_mut_val *json_clone_strnocpy(yyjson_mut_doc *mdoc,const yyjson_val *src);
+yyjson_mut_val *json_clone_strnocpy(yyjson_mut_doc *mdoc,const yyjson_mut_val *src);
 yyjson_mut_val *json_parse_mut(yyjson_mut_doc *mdoc,const char *data,size_t len,yyjson_read_flag flag);
 bool json_const_has(const yyjson_val *val,const char *key,size_t len);
 bool json_mut_has(const yyjson_mut_val *val,const char *key,size_t len);
@@ -38,6 +40,8 @@ struct json_doc {
     yyjson_inline json_const operator[](size_t id) const;
     yyjson_inline json_mut clone() const;
     yyjson_inline json_mut clone(json_doc& dst) const;
+    yyjson_inline json_mut clone_strnocpy() const;
+    yyjson_inline json_mut clone_strnocpy(json_doc& dst) const;
     yyjson_inline json_mut parse(const char *data,yyjson_read_flag flag=READFLAG);
     yyjson_inline json_mut parse(const std::string& data,yyjson_read_flag flag=READFLAG);
     yyjson_inline json_mut make_object();
@@ -104,6 +108,10 @@ struct json_const {
     yyjson_inline json_const operator[](size_t id) const {
         return json_const{yyjson_arr_get(val,id),f};
     }
+    yyjson_inline json_mut clone() const;
+    yyjson_inline json_mut clone(json_doc& dst) const;
+    yyjson_inline json_mut clone_strnocpy() const;
+    yyjson_inline json_mut clone_strnocpy(json_doc& dst) const;
     yyjson_inline bool has(const char *key) const {
         return key&&json_const_has(val,key,strlen(key));
     }
@@ -249,6 +257,12 @@ struct json_mut {
     }
     yyjson_inline json_mut clone(json_doc& dst) const {
         return dst.make(*this);
+    }
+    yyjson_inline json_mut clone_strnocpy() const {
+        return clone_strnocpy(*f);
+    }
+    yyjson_inline json_mut clone_strnocpy(json_doc& dst) const {
+        return {json_clone_strnocpy(dst.mdoc,val),&dst};
     }
     yyjson_inline bool has(const char *key) const {
         return key&&json_mut_has(val,key,strlen(key));
@@ -473,6 +487,24 @@ yyjson_inline json_mut json_doc::clone(json_doc& dst) const {
 }
 yyjson_inline json_mut json_doc::clone() const {
     return {json_copy_const(mdoc,doc,yyjson_doc_get_root(doc)),(json_doc*)this};
+}
+yyjson_inline json_mut json_doc::clone_strnocpy() const {
+    return clone_strnocpy(*const_cast<json_doc*>(this));
+}
+yyjson_inline json_mut json_doc::clone_strnocpy(json_doc& dst) const {
+    return {json_clone_strnocpy(dst.mdoc,yyjson_doc_get_root(doc)),&dst};
+}
+yyjson_inline json_mut json_const::clone() const {
+    return clone(*f);
+}
+yyjson_inline json_mut json_const::clone(json_doc& dst) const {
+    return dst.make(*this);
+}
+yyjson_inline json_mut json_const::clone_strnocpy() const {
+    return clone_strnocpy(*f);
+}
+yyjson_inline json_mut json_const::clone_strnocpy(json_doc& dst) const {
+    return {json_clone_strnocpy(dst.mdoc,val),&dst};
 }
 yyjson_inline json_mut json_doc::parse(const char *data,yyjson_read_flag flag) {
     return {json_parse_mut(mdoc,data,data?strlen(data):0,flag),this};
