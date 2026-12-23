@@ -23,20 +23,21 @@
         const channel = provider.value === 'auto' ? entry?.auto : catalog.provider[provider.value];
         const price = {...entry?.price, ...channel?.price};
         const rates = price.format === 'openrouter' ? {...entry.price?.rates, ...channel?.price?.rates} : {};
-        const multiplier = (price.multiply || 1) / (price.dollar === true ? 1 : 7);
+        const multiplier = Number.isFinite(price.multiply) ? price.multiply : 1;
+        const rateMultiplier = multiplier / (price.dollar === true ? 1 : 7);
         const options = Object.entries(rates).filter(([, rate]) => Number.isFinite(rate))
-            .map(([resolution, rate]) => [resolution, Number((rate * multiplier).toPrecision(3))]);
+            .map(([resolution, rate]) => [resolution, Number((rate * rateMultiplier).toPrecision(3))]);
         byId('resolutions').replaceChildren(...options.map(([resolution]) => new Option(resolution, resolution)));
         byId('rates').hidden = !options.length;
         byId('rates').textContent = options.length ? `参考单价：${options.map(([resolution, rate]) => `${resolution} ¥${rate}/秒`).join(' · ')}。实际费用以用量为准。` : '';
-        const amount = price.input * (price.multiply || 1);
+        const amount = price.input * multiplier;
         const resolution = byId('resolution').value.trim().toLowerCase();
         const rate = options.find(([name]) => name.toLowerCase() === resolution)?.[1];
         const duration = byId('duration').valueAsNumber;
         if (Number.isFinite(rate)) {
             byId('price').textContent = duration > 0 ? `预估 ¥${(duration * rate).toFixed(2)}` : `参考 ¥${rate}/秒`;
         } else if (price.format === 'openrouter') {
-            byId('price').textContent = options.length ? '选择分辨率查看预估' : '按实际用量计费';
+            byId('price').textContent = multiplier === 0 ? '免费' : options.length ? '选择分辨率查看预估' : '按实际用量计费';
         } else {
             byId('price').textContent = price.format === 'per' && Number.isFinite(amount)
                 ? `¥${Number(amount.toPrecision(8))}/次` : '请在控制台确认价格';

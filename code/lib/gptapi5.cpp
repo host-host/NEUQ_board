@@ -361,8 +361,7 @@ void maketitle(char*name,const string& b,json_const config){
 double gpt5_cost(gpt6_ret* usage,json_mut price,reslog* rl) {//填充倍率和useage和used_tokens
     memset(rl,0,sizeof(reslog));
     rl->used_tokens=usage->used_tokens;
-    double mul=price["multiply"].valuedouble();
-    if(mul==0)mul=1;
+    double mul=price["multiply"].IsNumber()?price["multiply"].valuedouble():1;
     string format=price["format"].valuestring();
     if(format=="openrouter"){
         rl->type=1;

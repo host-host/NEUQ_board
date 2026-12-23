@@ -663,7 +663,7 @@
         return price;
     }
     function priceMultiplier(price, dollar2cny = 0) {
-        const multiplier = Number.isFinite(price.multiply) && price.multiply !== 0 ? price.multiply : 1;
+        const multiplier = Number.isFinite(price.multiply) ? price.multiply : 1;
         return multiplier * (price.dollar === true && dollar2cny > 0 ? dollar2cny : 1);
     }
     function priceColumns(price) {
@@ -718,7 +718,8 @@
         const format = amount => compact ? `¥${summaryPriceFormat.format(amount)}` : money(amount);
         if (price.format === 'openrouter') {
             const rates = Object.values(price.rates || {}).filter(Number.isFinite);
-            return rates.length ? `${format(Math.min(...rates) * multiplier)}/秒起` : '按实际用量计费';
+            if (!rates.length) return multiplier === 0 ? '免费' : '按实际用量计费';
+            return `${format(Math.min(...rates) * multiplier)}/秒起`;
         }
         if (price.format === 'per' || price.format === 'token') {
             const amount = numeric(price.input) * multiplier;
@@ -750,7 +751,7 @@
             fields = [['input', price.format === 'per' ? '每次调用' : '总 Token']];
         } else if (price.format === 'openrouter') {
             fields = Object.keys(price.rates || {}).map(resolution => [resolution, resolution]);
-            if (!fields.length) note = '按实际用量计费';
+            if (!fields.length) note = multiplier === 0 ? '免费' : '按实际用量计费';
         } else {
             if (hasHourlyCache) {
                 fields[3] = ['makecache', '缓存写入（5 分钟）'];

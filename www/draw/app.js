@@ -152,8 +152,7 @@
     }
 
     function formatProviderPrice(price, compact = false) {
-        const multiply = Number.isFinite(price.multiply) && price.multiply !== 0 ? price.multiply : 1;
-        const factor = multiply;
+        const factor = Number.isFinite(price.multiply) ? price.multiply : 1;
         const format = amount => `¥${(compact ? priceSummaryFormat : priceDetailFormat).format(amount)}`;
         if (price.format === 'per' || price.format === 'token') {
             const amount = price.input * factor;

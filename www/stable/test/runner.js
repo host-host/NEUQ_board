@@ -22,7 +22,7 @@
     function officialPriceRatio(official, price) {
         if (!['per', 'token', 'normal', 'deepseek', 'lengthdouble'].includes(official?.format) || official.format !== price.format) return null;
         if (official.format === 'lengthdouble' && official.length !== price.length) return null;
-        const multiplier = value => Number.isFinite(value.multiply) && value.multiply !== 0 ? value.multiply : 1;
+        const multiplier = value => Number.isFinite(value.multiply) ? value.multiply : 1;
         const officialMultiplier = multiplier(official);
         const providerMultiplier = multiplier(price);
         const fields = ['per', 'token'].includes(official.format) ? ['input']
