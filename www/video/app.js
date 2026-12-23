@@ -23,7 +23,7 @@
         const channel = provider.value === 'auto' ? entry?.auto : catalog.provider[provider.value];
         const price = {...entry?.price, ...channel?.price};
         const rates = price.format === 'openrouter' ? {...entry.price?.rates, ...channel?.price?.rates} : {};
-        const multiplier = (price.multiply || 1) / (price.dollar !== true && catalog.dollar2cny > 0 ? catalog.dollar2cny : 1);//rates为人民币时除回汇率
+        const multiplier = (price.multiply || 1) / (price.dollar === true ? 1 : 7);
         const options = Object.entries(rates).filter(([, rate]) => Number.isFinite(rate))
             .map(([resolution, rate]) => [resolution, Number((rate * multiplier).toPrecision(3))]);
         byId('resolutions').replaceChildren(...options.map(([resolution]) => new Option(resolution, resolution)));

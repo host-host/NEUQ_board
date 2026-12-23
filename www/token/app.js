@@ -48,11 +48,12 @@
     const summaryPriceFormat = new Intl.NumberFormat('zh-CN', {maximumSignificantDigits: 3});
     const calculationPriceFormat = new Intl.NumberFormat('zh-CN', {maximumSignificantDigits: 6});
 
-    function numeric(value) {
+    function finiteNumber(value) {
         const number = Number(value);
-        return Number.isFinite(number) && number >= 0 ? number : 0;
+        return Number.isFinite(number) ? number : 0;
     }
 
+    function numeric(value) { return Math.max(0, finiteNumber(value)); }
     function tokens(value) { return numberFormat.format(Math.floor(numeric(value))); }
     function creditsToYuan(value) { return numeric(value) / 1000000 * CNY_PER_MILLION_CREDITS; }
     function money(value, summary = false) {
@@ -291,6 +292,14 @@
             for (const id of ['toggleApiKey', 'copyApiKey', 'rotateApiKey']) $(id + suffix).disabled = disabled;
         }
     }
+    function accountAmounts() {
+        const used = finiteNumber(state.account?.token_used);
+        const limit = finiteNumber(state.account?.token_limit);
+        return {used, limit, remaining: limit - used};
+    }
+    function accountMoney(credits, summary = false) {
+        return (credits < 0 ? '-' : '') + money(creditsToYuan(Math.abs(credits)), summary);
+    }
     function renderAccount() {
         const ready = state.accountStatus === 'ready';
         for (const suffix of keySuffixes) {
@@ -311,22 +320,21 @@
             if (state.accountStatus === 'login') showMessage(id, id === 'credentialsState' ? '登录后管理 API Key。' : '登录后查看用量与余额。', {login: true});
             if (state.accountStatus === 'error') showMessage(id, state.accountError, {error: true, retry: loadAccount});
         }
-        const used = ready ? numeric(state.account.token_used) : 0;
-        const limit = ready ? numeric(state.account.token_limit) : 0;
-        const remaining = Math.max(0, limit - used);
+        const {used, limit, remaining} = accountAmounts();
         [['tokenUsed', used], ['tokenLimit', limit], ['tokenRemaining', remaining]].forEach(([id, value]) => {
-            $(id).textContent = ready ? money(creditsToYuan(value), true) : '—';
-            $(id).title = ready ? money(creditsToYuan(value)) : '';
+            $(id).textContent = ready ? accountMoney(value, true) : '—';
+            $(id).title = ready ? accountMoney(value) : '';
         });
-        $('quotaUsed').textContent = ready ? money(creditsToYuan(used)) : '—';
-        $('quotaRemaining').textContent = ready ? money(creditsToYuan(remaining)) : '—';
-        const percent = limit > 0 ? used / limit * 100 : used > 0 ? 100 : 0;
+        $('quotaUsed').textContent = ready ? accountMoney(used) : '—';
+        $('quotaRemaining').textContent = ready ? accountMoney(remaining) : '—';
+        const percent = limit > 0 ? used / limit * 100 : remaining < 0 ? 100 : 0;
+        const progress = ready ? Math.max(0, Math.min(100, percent)) : 0;
         $('usagePercent').textContent = ready ? `${Number(percent.toFixed(1))}%` : '—';
-        $('quotaFill').style.width = `${Math.min(100, percent)}%`;
-        $('quotaProgress').classList.toggle('exhausted', ready && remaining === 0);
-        if (ready) $('quotaProgress').setAttribute('aria-valuenow', String(Math.min(100, percent)));
+        $('quotaFill').style.width = `${progress}%`;
+        $('quotaProgress').classList.toggle('exhausted', ready && remaining <= 0);
+        if (ready) $('quotaProgress').setAttribute('aria-valuenow', String(progress));
         else $('quotaProgress').removeAttribute('aria-valuenow');
-        $('quotaNote').textContent = ready && remaining === 0 ? '当前余额为 ¥0.00，请留意账户余额。' : '金额单位为人民币';
+        $('quotaNote').textContent = ready && remaining <= 0 ? `当前余额为 ${accountMoney(remaining, true)}，请留意账户余额。` : '金额单位为人民币';
         if (!ready || overviewUsage.key !== state.account.api_key) {
             overviewUsage.request++;
             overviewUsage.status = 'idle';
@@ -341,14 +349,12 @@
         updateNoticeBell();
     }
 
-    function walletRemaining() {
-        return Math.max(0, numeric(state.account?.token_limit) - numeric(state.account?.token_used));
-    }
     function renderWallet() {
         const ready = state.accountStatus === 'ready';
-        $('walletBalance').textContent = ready ? money(creditsToYuan(walletRemaining()), true) : '—';
-        $('walletLimit').textContent = ready ? money(creditsToYuan(numeric(state.account.token_limit))) : '—';
-        $('walletUsed').textContent = ready ? money(creditsToYuan(numeric(state.account.token_used))) : '—';
+        const {used, limit, remaining} = accountAmounts();
+        $('walletBalance').textContent = ready ? accountMoney(remaining, true) : '—';
+        $('walletLimit').textContent = ready ? accountMoney(limit) : '—';
+        $('walletUsed').textContent = ready ? accountMoney(used) : '—';
         const admin = ready && state.account?.admin === true;
         $('walletBuy').hidden = !admin;
         $('walletRedeem').hidden = !admin;
@@ -653,9 +659,7 @@
     }
     function modelProviderPrice(config, id) {
         const price = mergePrice(config.price, providerConfig(config, id)?.price);
-        const dollar2cny = numeric(state.models?.dollar2cny);
-        // openrouter 的 multiply 含汇率，rates 为人民币时需除回
-        if (price.format === 'openrouter' && price.dollar !== true && dollar2cny > 0) price.multiply = priceMultiplier(price) / dollar2cny;
+        if (price.format === 'openrouter' && price.dollar !== true) price.multiply = priceMultiplier(price) / 7;
         return price;
     }
     function priceMultiplier(price, dollar2cny = 0) {
