@@ -176,6 +176,23 @@
         updateControls();
     }
 
+    function pickWebApiKey(keys) {
+        const chosen = keys[0];
+        if (chosen && typeof chosen.key === 'string' && chosen.key.startsWith('sk-')) return chosen;
+        return null;
+    }
+
+    function normalizeAccountData(data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data) || Array.isArray(data.keys)) return data;
+        const map = data.key && typeof data.key === 'object' && !Array.isArray(data.key) ? data.key : {};
+        const names = data.names && typeof data.names === 'object' && !Array.isArray(data.names) ? data.names : {};
+        return {...data, keys: Object.entries(map).map(([key, providers]) => ({
+            key,
+            name: typeof names[key] === 'string' ? names[key] : '',
+            providers: providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {}
+        }))};
+    }
+
     async function load() {
         if (state.running || state.loading) return;
         state.loading = true;
@@ -183,7 +200,7 @@
         notice('正在加载模型与账户…');
         $('loginLink').hidden = true;
         updateControls();
-        const [catalog, account] = await Promise.allSettled([
+        let [catalog, account] = await Promise.allSettled([
             api.requestJson('/api/gpt5_model_list', {}), api.requestJson('/api/gpt5_apikey', {})
         ]);
         state.catalog = null;
@@ -192,8 +209,18 @@
         if (catalog.status === 'fulfilled' && catalog.value.model && typeof catalog.value.model === 'object' && !Array.isArray(catalog.value.model)) {
             state.catalog = catalog.value;
         } else errors.push(`模型加载失败：${catalog.reason?.message || '模型配置格式异常。'}`);
-        if (account.status === 'fulfilled' && typeof account.value.api_key === 'string' && account.value.api_key.startsWith('sk-')) {
-            state.account = account.value;
+        let accountData = account.status === 'fulfilled' ? normalizeAccountData(account.value) : null;
+        if (accountData && Array.isArray(accountData.keys) && !accountData.keys.length) {
+            try {
+                accountData = normalizeAccountData(await api.requestJson('/api/gpt5_apikey', {create: true}));
+            } catch (error) {
+                accountData = null;
+                account = {status: 'rejected', reason: error};
+            }
+        }
+        const chosenKey = accountData && Array.isArray(accountData.keys) ? pickWebApiKey(accountData.keys) : null;
+        if (chosenKey) {
+            state.account = {...accountData, api_key: chosenKey.key, selected_provider: chosenKey.providers || {}};
         } else {
             errors.push(`账户加载失败：${account.reason?.message || '服务器未返回有效 API Key。'}`);
             $('loginLink').hidden = !account.reason?.auth;

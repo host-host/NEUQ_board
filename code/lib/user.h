@@ -1,6 +1,7 @@
 #ifndef USER_H
 #define USER_H
 #include"http.h"
+#include"ndb2.h"
 #ifdef __cplusplus
 extern "C"{
 #endif
@@ -12,15 +13,19 @@ typedef struct {
 	char gptapikey[20];//弃用
 	char userid[10];
 	long long token_limit,token_used;
-	char apikey1[28];
-	char apikey2[28];
+	char apikey1[28];//弃用
+	char apikey2[28];//弃用
 }user_;
-typedef enum {APIKEY_NORMAL,APIKEY_OFFICIAL} apikey_type;
+typedef struct {
+	char userid[8];
+	char name[256];
+}apikey_info;
+extern ndb2 apikey_db;
 void user_init();
 user_* getuser(const char* get);
 user_* getuser_by_id(const char* id);
 user_* getuser_by_apikey(const char* key);
-int get_apikey(user_* account,apikey_type type,int rotate,char key[31]);
+void create_apikey(user_* account,const char* name,char key[31]);
 void login(http_para* ssl);
 void reg(http_para* ssl);
 void logout(http_para *ssl);

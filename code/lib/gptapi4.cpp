@@ -32,12 +32,10 @@ void gpt4_adduseage(const char* userid,const char* model,long long tokens,long l
     uses->today.useage+=useage;//漏一点没事
     uses->time=now;
 }
-#define ERROR(H,message) http_send(a,H Hjson Hc0,"{\"error\":{\"message\":\"" message "\"}}",0)
 void gpt4_askuseage(http_para* a){
-    json_doc doc(a->get+a->n,a->m);
-    json_const req=doc;
-    user_* p=getuser_by_apikey(req["apikey"].valuestring());
-    if(!p)return ERROR(H400,"Invalid API key.");
+    user_* p=getuser(a->get);
+    if(!p)return my_http_error(a,"Please log in first.");
+    json_doc doc;
     json_mut ans=doc.make_object();
     char key[48]={0};
     memcpy(key,p->userid,8);

@@ -6,9 +6,9 @@
     <meta name="color-scheme" content="light">
     <title>概览 · NEUQ Console</title>
     <link rel="icon" href="/favicon.ico">
-    <link rel="stylesheet" href="style.css?v=1221v1">
+    <link rel="stylesheet" href="style.css?v=1224v3">
     <script src="/auth.js?v=0918v1" defer></script>
-    <script src="app.js?v=1223v4" defer></script>
+    <script src="app.js?v=1224v8" defer></script>
 </head>
 <body>
     <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -41,7 +41,7 @@
             <a href="#overview" data-page="overview" class="nav-link active" aria-current="page"><svg class="icon"><use href="#i-grid"/></svg><span>概览</span><span class="nav-dot"></span></a>
             <a href="#wallet" data-page="wallet" class="nav-link"><svg class="icon"><use href="#i-wallet"/></svg><span>钱包</span><span class="nav-dot"></span></a>
             <a href="#credentials" data-page="credentials" class="nav-link"><svg class="icon"><use href="#i-key"/></svg><span>API Key</span><span class="nav-dot"></span></a>
-            <a href="#models" data-page="models" class="nav-link"><svg class="icon"><use href="#i-stack"/></svg><span>模型广场</span><span class="nav-dot"></span></a>
+            <template id="modelNavTemplate"><a data-page="models" class="nav-link"><svg class="icon"><use href="#i-stack"/></svg><span class="model-nav-label"></span><span class="nav-dot"></span></a></template>
             <a href="#history" data-page="history" class="nav-link"><svg class="icon"><use href="#i-history"/></svg><span>历史记录</span><span class="nav-dot"></span></a>
         </nav>
         <div class="sidebar-bottom">
@@ -71,7 +71,7 @@
         </header>
         <main id="main" tabindex="-1">
             <div class="page-heading">
-                <div><p class="eyebrow" id="pageEyebrow">OVERVIEW</p><h1 id="pageTitle">概览</h1><p class="page-description" id="pageDescription">用量、余额与最新动态，一目了然。</p></div>
+                <div><p class="eyebrow" id="pageEyebrow">OVERVIEW</p><h1><span id="pageTitle">概览</span> <span id="modelKeyHint" class="muted"></span></h1><p class="page-description" id="pageDescription">用量、余额与最新动态，一目了然。</p></div>
                 <button id="refreshButton" class="button button-white" type="button"><svg class="icon small"><use href="#i-refresh"/></svg><span>刷新数据</span></button>
             </div>
 
@@ -94,7 +94,7 @@
                     <article class="stat-card"><div class="stat-label">总金额<svg class="icon"><use href="#i-stack"/></svg></div><div id="tokenLimit" class="stat-value">—</div><div class="stat-caption"><span>TOTAL</span>账户总金额</div></article>
                 </div>
                 <section class="panel usage-panel" aria-labelledby="usageTitle">
-                    <div class="panel-heading usage-heading"><div><h2 id="usageTitle">模型用量 <span id="usageModelCount" class="count-badge">—</span></h2><p>当前 API Key · 各模型用量分布</p></div><div class="usage-periods" role="group" aria-label="模型用量统计范围"><button type="button" data-usage-period="all" aria-pressed="true">累计</button><button type="button" data-usage-period="today" aria-pressed="false">今日</button></div></div>
+                    <div class="panel-heading usage-heading"><div><h2 id="usageTitle">模型用量 <span id="usageModelCount" class="count-badge">—</span></h2><p>当前账户 · 各模型用量分布</p></div><div class="usage-periods" role="group" aria-label="模型用量统计范围"><button type="button" data-usage-period="all" aria-pressed="true">累计</button><button type="button" data-usage-period="today" aria-pressed="false">今日</button></div></div>
                     <div class="usage-charts">
                         <figure class="usage-chart" aria-labelledby="usageTokenTitle">
                             <figcaption id="usageTokenTitle">Token 分布</figcaption>
@@ -156,27 +156,8 @@
 
             <section id="credentialsPage" class="page-section" aria-label="API Key" hidden>
                 <div id="credentialsState" class="state-message" role="status" hidden></div>
-                <section class="panel key-panel" aria-labelledby="keyTitle">
-                    <div class="panel-heading"><h2 id="keyTitle"><span class="quick-icon accent-soft"><svg class="icon"><use href="#i-key"/></svg></span>API Key1</h2><span class="tag">账户密钥</span></div>
-                    <div class="key-fields">
-                        <div class="field"><label for="apiKeyValue">API Key1</label><div class="input-group"><input id="apiKeyValue" type="password" placeholder="登录后查看 API Key1" readonly autocomplete="off" spellcheck="false"><button id="toggleApiKey" class="icon-button" type="button" aria-label="显示 API Key1" title="显示 API Key1" aria-pressed="false" disabled><svg class="icon small"><use href="#i-eye"/></svg></button><button id="copyApiKey" class="icon-button" type="button" aria-label="复制 API Key1" title="复制 API Key1" disabled><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
-                        <div class="field"><label for="baseUrlValue">Base URL</label><div class="input-group"><input id="baseUrlValue" type="text" value="https://api.neuqboard.cn/v1" readonly spellcheck="false"><button id="copyBaseUrl" class="icon-button" type="button" aria-label="复制 Base URL" title="复制 Base URL"><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
-                    </div>
-                    <div class="key-footer"><p>调用模型广场中选择的渠道</p><button id="rotateApiKey" class="button button-danger-soft" type="button" aria-haspopup="dialog" disabled><svg class="icon small"><use href="#i-refresh"/></svg>重置密钥</button></div>
-                </section>
-                <section class="panel key-panel" aria-labelledby="keyTitle2">
-                    <div class="panel-heading"><h2 id="keyTitle2"><span class="quick-icon accent-soft"><svg class="icon"><use href="#i-key"/></svg></span>API Key2</h2><span class="tag">官渠密钥</span></div>
-                    <div class="key-fields">
-                        <div class="field"><label for="apiKeyValue2">API Key2</label><div class="input-group"><input id="apiKeyValue2" type="password" placeholder="登录后查看 API Key2" readonly autocomplete="off" spellcheck="false"><button id="toggleApiKey2" class="icon-button" type="button" aria-label="显示 API Key2" title="显示 API Key2" aria-pressed="false" disabled><svg class="icon small"><use href="#i-eye"/></svg></button><button id="copyApiKey2" class="icon-button" type="button" aria-label="复制 API Key2" title="复制 API Key2" disabled><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
-                        <div class="field"><label for="baseUrlValue2">Base URL</label><div class="input-group"><input id="baseUrlValue2" type="text" value="https://api.neuqboard.cn/v1" readonly spellcheck="false"><button id="copyBaseUrl2" class="icon-button" type="button" aria-label="复制 Base URL" title="复制 Base URL"><svg class="icon small"><use href="#i-copy"/></svg></button></div></div>
-                    </div>
-                    <div class="key-footer"><div><p>调用官方渠道。</p><p id="officialChannelRow" hidden>目前官方渠道为：<span id="officialChannels">加载中…</span></p></div><button id="rotateApiKey2" class="button button-danger-soft" type="button" aria-haspopup="dialog" disabled><svg class="icon small"><use href="#i-refresh"/></svg>重置密钥</button></div>
-                    <details id="officialKeyDetails" class="key-details" hidden>
-                        <summary>API Key2和API Key1有什么不同？</summary>
-                        <p>API Key1 可以选择auto渠道，auto通常是反代的，特点是便宜</p>
-                        <p>API Key2 是直接代理官方接口，保证数据透传，不留存，不注入</p>
-                    </details>
-                </section>
+                <div id="keyList"></div>
+                <div class="key-create-row"><button id="createApiKey" class="button button-primary" type="button" disabled>＋ 新建 API Key</button></div>
             </section>
 
             <section id="modelsPage" class="page-section" aria-label="模型广场" hidden>
@@ -195,13 +176,8 @@
                         <span id="providerBilling">单价：¥/M tokens</span>
                     </div>
                     <div id="providerState" class="state-message" role="status">正在加载模型…</div>
-                    <div class="provider-table" id="providerTable" hidden>
-                        <div class="provider-table-heading" aria-hidden="true"><span>模型</span><span>Provider · 本站单价（¥） · <span id="providerExchangeRate" class="provider-exchange-rate"></span></span><span>近 24h 成功率</span><span>平均延迟 / TPS</span></div>
-                        <div class="provider-mobile-exchange"><span class="provider-exchange-rate"></span></div>
-                        <div id="providerRows"></div>
-                    </div>
-                    <div class="provider-footer"><span id="providerStatus" role="status">切换 Provider 后，下次调用生效。</span></div>
                 </section>
+                <div id="modelPlazas"></div>
             </section>
 
             <section id="historyPage" class="page-section" aria-label="API 调用日志" hidden>
@@ -219,7 +195,7 @@
         </main>
     </div>
     <dialog id="noticeDialog" aria-labelledby="noticeDialogTitle"><div class="dialog-heading"><div><p class="eyebrow">ANNOUNCEMENTS</p><h2 id="noticeDialogTitle">全部公告</h2></div><button class="icon-button" type="button" data-close-dialog aria-label="关闭公告"><svg class="icon"><use href="#i-close"/></svg></button></div><p class="notice-warning">内部供应网页，禁止对外宣传本站</p><ul id="allNoticeList" class="notice-list"></ul><p id="noticeDialogEmpty" class="state-message compact" hidden>暂无公告。</p><div class="dialog-actions"><button class="button button-primary" type="button" data-close-dialog>我知道了</button></div></dialog>
-    <dialog id="rotateDialog" class="small-dialog" aria-labelledby="rotateTitle" aria-describedby="rotateDescription"><div class="dialog-heading"><h2 id="rotateTitle">重置密钥</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div><p id="rotateDescription">这把密钥将立即失效，请更新使用它的应用。另一把密钥不受影响。</p><p id="rotateError" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button class="button button-white" type="button" data-close-dialog autofocus>取消</button><button id="confirmRotate" class="button button-danger" type="button">确认重置</button></div></dialog>
+    <dialog id="deleteDialog" class="small-dialog" aria-labelledby="deleteTitle" aria-describedby="deleteDescription"><div class="dialog-heading"><h2 id="deleteTitle">删除密钥</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div><p id="deleteDescription">这把密钥将立即删除并失效，请确认没有应用正在使用它。</p><p id="deleteError" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button class="button button-white" type="button" data-close-dialog autofocus>取消</button><button id="confirmDelete" class="button button-danger" type="button">确认删除</button></div></dialog>
     <div id="tokenTooltip" class="token-tooltip" role="tooltip" hidden><dl id="tokenDetailList" class="token-detail-list"></dl></div>
     <div id="modelLogTooltip" class="model-log-tooltip" role="tooltip" hidden></div>
     <div id="providerOptions" class="provider-options" role="listbox" aria-label="Provider" hidden></div>

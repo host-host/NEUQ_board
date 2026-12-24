@@ -34,20 +34,47 @@ async function parseGpt5Json(response) {
     return data;
 }
 
-async function ensureGpt5ApiKey() {
-    if (gpt5ApiKey) return gpt5ApiKey;
-    if (!isLoggedIn) throw new Error('请先登录后再发送消息');
+function normalizeAccountData(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) || Array.isArray(data.keys)) return data;
+    const map = data.key && typeof data.key === 'object' && !Array.isArray(data.key) ? data.key : {};
+    const names = data.names && typeof data.names === 'object' && !Array.isArray(data.names) ? data.names : {};
+    return {...data, keys: Object.entries(map).map(([key, providers]) => ({
+        key,
+        name: typeof names[key] === 'string' ? names[key] : '',
+        providers: providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {}
+    }))};
+}
+
+async function fetchGpt5Account(body) {
     const response = await fetch('/api/gpt5_apikey', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: '{}'
+        body: JSON.stringify(body)
     });
-    const data = await parseGpt5Json(response);
-    if (typeof data.api_key !== 'string' || !data.api_key.startsWith('sk-')) {
+    return normalizeAccountData(await parseGpt5Json(response));
+}
+
+function pickWebApiKey(keys) {
+    const chosen = keys[0];
+    if (chosen && typeof chosen.key === 'string' && chosen.key.startsWith('sk-')) return chosen;
+    return null;
+}
+
+async function ensureGpt5ApiKey() {
+    if (gpt5ApiKey) return gpt5ApiKey;
+    if (!isLoggedIn) throw new Error('请先登录后再发送消息');
+    let data = await fetchGpt5Account({});
+    let keys = Array.isArray(data.keys) ? data.keys : [];
+    if (!keys.length) {
+        data = await fetchGpt5Account({create: true});
+        keys = Array.isArray(data.keys) ? data.keys : [];
+    }
+    const chosen = pickWebApiKey(keys);
+    if (!chosen) {
         throw new Error('服务器没有返回有效的 API 密钥');
     }
-    gpt5ApiKey = data.api_key;
-    defaultProviders = data.selected_provider || {};
+    gpt5ApiKey = chosen.key;
+    defaultProviders = chosen.providers || {};
     updateSidebarProvider();
     if (document.getElementById('selectionModal').open) renderProviderOptions();
     return gpt5ApiKey;

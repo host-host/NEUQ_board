@@ -5,20 +5,35 @@
     const pages = {
         overview: ['概览', 'OVERVIEW', '用量、余额与最新动态，一目了然。'],
         wallet: ['钱包', 'WALLET', '查看余额、兑换卡密，随时为账户补充额度。'],
-        credentials: ['API Key', 'API KEY', '本站提供两个apikey'],
+        credentials: ['API Key', 'API KEY', '可创建多个 API Key，每个 Key 独立选择渠道。'],
         models: ['模型广场', 'MODELS', '浏览模型价格与服务表现，选择合适的 Provider。'],
         history: ['历史记录', 'REQUEST HISTORY', '回顾每一次 API 调用，了解用量与响应表现。']
     };
     const state = {
-        page: '', account: null, models: null, accountStatus: 'loading', modelStatus: 'loading',
+        page: '', modelIndex: 0, account: null, models: null, accountStatus: 'loading', modelStatus: 'loading',
         accountError: '', modelError: '', modelType: 'text', pending: 0, saving: false,
         accountRequest: 0, modelRequest: 0, stabilityRequest: 0, userRequest: 0, loggingOut: false,
         logRequest: 0, logStart: -1, logLimit: 100, logs: [], logLoaded: false, logLoading: false, logError: ''
     };
     const numberFormat = new Intl.NumberFormat('zh-CN');
-    const overviewUsage = {request: 0, status: 'idle', key: '', rows: [], error: '', period: 'all', day: 0};
+    const overviewUsage = {request: 0, status: 'idle', rows: [], error: '', period: 'all', day: 0};
+    function accountKeys() { return Array.isArray(state.account?.keys) ? state.account.keys : []; }
+    function findAccountKey(key) { return accountKeys().find(item => item.key === key); }
+    function validAccountData(data) {
+        return !!data && typeof data === 'object' && !Array.isArray(data) && Array.isArray(data.keys)
+            && data.keys.every(item => typeof item?.key === 'string' && item.key.startsWith('sk-'));
+    }
+    function normalizeAccountData(data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data) || Array.isArray(data.keys)) return data;
+        const map = data.key && typeof data.key === 'object' && !Array.isArray(data.key) ? data.key : {};
+        const names = data.names && typeof data.names === 'object' && !Array.isArray(data.names) ? data.names : {};
+        return {...data, keys: Object.entries(map).map(([key, providers]) => ({
+            key,
+            name: typeof names[key] === 'string' ? names[key] : '',
+            providers: providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {}
+        }))};
+    }
     const wallet = {submitting: false};
-    const keySuffixes = ['', '2'];
     const CARD_CODE_PATTERN = /^[A-Za-z0-9]{40}$/;
     const usageColors = ['#f97316', '#5b8def', '#36a58b', '#a78bda', '#e7b34f', '#dc8194', '#56b5ce', '#8c94a4'];
     const usageCompactNumber = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 2});
@@ -260,9 +275,9 @@
         renderProviders();
         await busy(async () => {
             try {
-                const data = await api('/api/gpt5_apikey', {});
+                const data = normalizeAccountData(await api('/api/gpt5_apikey', {}));
                 if (id !== state.accountRequest) return;
-                if (typeof data.api_key !== 'string' || !data.api_key.startsWith('sk-')) throw new Error('服务器没有返回有效的 API Key。');
+                if (!validAccountData(data)) throw new Error('服务器返回的账户数据异常。');
                 state.account = data;
                 state.accountStatus = 'ready';
                 updated();
@@ -278,19 +293,131 @@
             if (state.page === 'overview' && state.accountStatus === 'ready') await loadOverviewUsage();
         });
     }
-    function setKeyVisible(suffix, visible) {
-        const input = $('apiKeyValue' + suffix);
-        const toggle = $('toggleApiKey' + suffix);
+    function setKeyVisible(input, toggle, visible) {
         input.type = visible ? 'text' : 'password';
-        toggle.title = (visible ? '隐藏 ' : '显示 ') + input.labels[0].textContent;
+        const label = input.labels[0]?.textContent || 'API Key';
+        toggle.title = (visible ? '隐藏 ' : '显示 ') + label;
         toggle.setAttribute('aria-label', toggle.title);
         toggle.setAttribute('aria-pressed', String(visible));
     }
     function updateKeyButtons() {
-        for (const suffix of keySuffixes) {
-            const disabled = state.saving || !$('apiKeyValue' + suffix).value;
-            for (const id of ['toggleApiKey', 'copyApiKey', 'rotateApiKey']) $(id + suffix).disabled = disabled;
+        const ready = state.accountStatus === 'ready';
+        $('createApiKey').disabled = state.saving || !ready;
+        document.querySelectorAll('#keyList .key-action').forEach(button => { button.disabled = state.saving; });
+        document.querySelectorAll('#keyList .key-name-value').forEach(input => { input.disabled = state.saving || !ready; });
+    }
+    function renderKeyList() {
+        const list = $('keyList');
+        list.replaceChildren();
+        const ready = state.accountStatus === 'ready';
+        const keys = ready ? accountKeys() : [];
+        const mkBtn = (cls, iconId, title) => {
+            const button = node('button', cls);
+            button.type = 'button';
+            button.title = title;
+            button.setAttribute('aria-label', title);
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.classList.add('icon');
+            const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+            use.setAttribute('href', iconId);
+            svg.append(use);
+            button.append(svg);
+            return button;
+        };
+        if (!keys.length) {
+            const panel = node('section', 'panel key-panel');
+            const heading = node('div', 'panel-heading');
+            heading.append(node('h2', '', 'API Key'));
+            const fields = node('div', 'key-fields');
+            const empty = node('div', 'field');
+            empty.append(node('p', '', ready ? '还没有 API Key，点击下方按钮新建一个。' : '登录后创建和管理 API Key。'));
+            fields.append(empty);
+            panel.append(heading, fields);
+            list.append(panel);
+            updateKeyButtons();
+            return;
         }
+        keys.forEach((item, index) => {
+            const label = `API Key${index + 1}`;
+            const panel = node('section', 'panel key-panel');
+            panel.setAttribute('aria-labelledby', `keyTitle${index}`);
+            const heading = node('div', 'panel-heading');
+            const h2 = node('h2', '', label);
+            h2.id = `keyTitle${index}`;
+            const icon = node('span', 'quick-icon accent-soft');
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.classList.add('icon');
+            const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+            use.setAttribute('href', '#i-key');
+            svg.append(use);
+            icon.append(svg);
+            h2.prepend(icon);
+            heading.append(h2, node('span', 'tag', '账户密钥'));
+            panel.append(heading);
+            const fields = node('div', 'key-fields');
+            const keyField = node('div', 'field');
+            const keyLabel = node('label', '', label);
+            const keyInputId = `apiKeyValue${index}`;
+            keyLabel.htmlFor = keyInputId;
+            const keyGroup = node('div', 'input-group');
+            const keyInput = node('input', 'api-key-value');
+            keyInput.id = keyInputId;
+            keyInput.type = 'password';
+            keyInput.readOnly = true;
+            keyInput.value = item.key;
+            keyInput.setAttribute('autocomplete', 'off');
+            keyInput.spellcheck = false;
+            const toggle = mkBtn('icon-button key-action', '#i-eye', `显示 ${label}`);
+            toggle.addEventListener('click', () => setKeyVisible(keyInput, toggle, keyInput.type === 'password'));
+            const copyBtn = mkBtn('icon-button key-action', '#i-copy', `复制 ${label}`);
+            copyBtn.addEventListener('click', () => copyValue(keyInput.id, label));
+            keyGroup.append(keyInput, toggle, copyBtn);
+            keyField.append(keyLabel, keyGroup);
+            const nameField = node('div', 'field');
+            const nameLabel = node('label', '', '备注名');
+            const nameId = `apiKeyName${index}`;
+            nameLabel.htmlFor = nameId;
+            const nameGroup = node('div', 'input-group');
+            const nameInput = node('input', 'key-name-value');
+            nameInput.id = nameId;
+            nameInput.type = 'text';
+            nameInput.value = item.name || '';
+            nameInput.placeholder = '备注（可选）';
+            nameInput.maxLength = 85; // 后端限制255字节，汉字占3字节
+            nameInput.setAttribute('autocomplete', 'off');
+            nameInput.spellcheck = false;
+            nameInput.addEventListener('change', () => renameKey(item.key, nameInput));
+            nameGroup.append(nameInput);
+            nameField.append(nameLabel, nameGroup);
+            const baseField = node('div', 'field');
+            const baseLabel = node('label', '', 'Base URL');
+            const baseId = `baseUrlValue${index}`;
+            baseLabel.htmlFor = baseId;
+            const baseGroup = node('div', 'input-group');
+            const baseInput = node('input');
+            baseInput.id = baseId;
+            baseInput.type = 'text';
+            baseInput.value = 'https://api.neuqboard.cn/v1';
+            baseInput.readOnly = true;
+            baseInput.spellcheck = false;
+            const baseCopy = mkBtn('icon-button key-action', '#i-copy', '复制 Base URL');
+            baseCopy.addEventListener('click', () => copyValue(baseId, 'Base URL'));
+            baseGroup.append(baseInput, baseCopy);
+            baseField.append(baseLabel, baseGroup);
+            fields.append(keyField, nameField, baseField);
+            panel.append(fields);
+            const footer = node('div', 'key-footer');
+            const createdText = `使用「模型广场 ${index + 1}」中选择的渠道` +
+                (item.created ? ` · 创建于 ${new Date(item.created * 1000).toLocaleString('zh-CN', {hour12: false})}` : '');
+            footer.append(node('p', '', createdText));
+            const delBtn = node('button', 'button button-danger-soft key-action', '删除密钥');
+            delBtn.type = 'button';
+            delBtn.addEventListener('click', () => openDeleteDialog(item.key, label));
+            footer.append(delBtn);
+            panel.append(footer);
+            list.append(panel);
+        });
+        updateKeyButtons();
     }
     function accountAmounts() {
         const used = finiteNumber(state.account?.token_used);
@@ -302,17 +429,8 @@
     }
     function renderAccount() {
         const ready = state.accountStatus === 'ready';
-        for (const suffix of keySuffixes) {
-            const input = $('apiKeyValue' + suffix);
-            const value = ready && state.account['api_key' + suffix];
-            setKeyVisible(suffix, false);
-            input.value = typeof value === 'string' && value.startsWith('sk-') ? value : '';
-            input.placeholder = ready ? '密钥暂不可用' : '登录后查看 ' + input.labels[0].textContent;
-        }
-        const details = $('officialKeyDetails');
-        details.hidden = !$('apiKeyValue2').value;
-        $('officialChannelRow').hidden = details.hidden;
-        if (details.hidden) details.open = false;
+        renderKeyList();
+        renderModelNav();
         updateKeyButtons();
         for (const id of ['overviewState', 'credentialsState']) {
             $(id).hidden = ready;
@@ -335,10 +453,9 @@
         if (ready) $('quotaProgress').setAttribute('aria-valuenow', String(progress));
         else $('quotaProgress').removeAttribute('aria-valuenow');
         $('quotaNote').textContent = ready && remaining <= 0 ? `当前余额为 ${accountMoney(remaining, true)}，请留意账户余额。` : '金额单位为人民币';
-        if (!ready || overviewUsage.key !== state.account.api_key) {
+        if (!ready) {
             overviewUsage.request++;
             overviewUsage.status = 'idle';
-            overviewUsage.key = '';
             overviewUsage.rows = [];
         }
         renderOverviewUsage();
@@ -417,18 +534,16 @@
     function usageDay() { return Math.floor((Date.now() / 1000 + 8 * 3600) / 86400); }
     async function loadOverviewUsage() {
         if (state.page !== 'overview' || state.accountStatus !== 'ready') return renderOverviewUsage();
-        const key = state.account.api_key;
-        if (overviewUsage.status === 'loading' && overviewUsage.key === key) return;
+        if (overviewUsage.status === 'loading') return;
         const id = ++overviewUsage.request;
         const day = usageDay();
-        overviewUsage.key = key;
         overviewUsage.status = 'loading';
         overviewUsage.rows = [];
         renderOverviewUsage();
         await busy(async () => {
             try {
-                const data = await api('/api/gpt4_askuseage', {apikey: key});
-                if (id !== overviewUsage.request || state.account?.api_key !== key) return;
+                const data = await api('/api/gpt4_askuseage');
+                if (id !== overviewUsage.request) return;
                 if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('用量数据格式异常，请稍后重试。');
                 const rows = Object.entries(data).map(([model, uses]) => {
                     for (const period of ['today', 'all']) {
@@ -442,7 +557,8 @@
                 overviewUsage.status = 'ready';
                 overviewUsage.day = day;
             } catch (error) {
-                if (id !== overviewUsage.request || state.account?.api_key !== key) return;
+                if (id !== overviewUsage.request) return;
+                if (error.auth) return expireSession();
                 overviewUsage.status = 'error';
                 overviewUsage.error = error.message;
             }
@@ -450,7 +566,7 @@
         });
     }
     function renderOverviewUsage() {
-        const ready = state.accountStatus === 'ready' && overviewUsage.status === 'ready' && overviewUsage.key === state.account?.api_key;
+        const ready = state.accountStatus === 'ready' && overviewUsage.status === 'ready';
         const period = overviewUsage.period;
         const periodLabel = period === 'all' ? '累计' : '今日';
         // 先固定模型颜色，再筛选今日用量，切换范围时保持颜色一致。
@@ -488,7 +604,7 @@
         if (state.accountStatus === 'error') return showMessage('usageState', '账户信息加载失败，暂时无法获取用量。', {error: true, retry: loadAccount});
         if (overviewUsage.status === 'error') return showMessage('usageState', overviewUsage.error, {error: true, retry: loadOverviewUsage});
         if (!ready) return showMessage('usageState', '正在加载用量…', {loading: true});
-        if (!rows.length) return showMessage('usageState', period === 'today' ? '今日暂无模型用量。' : '当前密钥暂无模型用量数据。');
+        if (!rows.length) return showMessage('usageState', period === 'today' ? '今日暂无模型用量。' : '当前账户暂无模型用量数据。');
         const fragment = document.createDocumentFragment();
         for (const row of rows) {
             const tr = node('tr');
@@ -572,7 +688,6 @@
         const id = ++state.modelRequest;
         state.modelStatus = 'loading';
         updateNoticeBell();
-        $('officialChannels').textContent = '加载中…';
         showMessage('noticeState', '正在加载公告…', {loading: true});
         $('noticeList').replaceChildren();
         $('noticeCount').textContent = '—';
@@ -585,8 +700,6 @@
                 if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('模型数据格式异常。');
                 state.models = data;
                 state.modelStatus = 'ready';
-                const channels = Object.values(data.model || {}).map(model => model?.of).filter(name => typeof name === 'string' && name.trim() && name !== 'auto');
-                $('officialChannels').textContent = [...new Set(channels)].join('、') || '暂无';
                 renderNotices(data.notice);
             } catch (error) {
                 if (id !== state.modelRequest) return;
@@ -594,7 +707,6 @@
                 state.modelStatus = 'error';
                 updateNoticeBell();
                 state.modelError = error.message;
-                $('officialChannels').textContent = '加载失败';
                 showMessage('noticeState', `公告加载失败：${error.message}`, {error: true, login: error.auth, retry: loadModels});
             }
             renderProviders();
@@ -953,7 +1065,7 @@
     function syncProviderSelect(select) {
         const trigger = select.parentElement.querySelector('.provider-select-trigger');
         const option = select.selectedOptions[0];
-        trigger.textContent = option ? `${option.value} · ${option.dataset.price}` : state.account?.selected_provider?.[select.dataset.model] || '';
+        trigger.textContent = option ? `${option.value} · ${option.dataset.price}` : findAccountKey(select.dataset.key)?.providers?.[select.dataset.model] || '';
         if (option?.dataset.ratio) trigger.append(node('span', 'provider-price-ratio', ` (x${option.dataset.ratio})`));
         trigger.disabled = select.disabled;
     }
@@ -1084,9 +1196,9 @@
         hidePricePopover();
         hideModelLog();
         state.stabilityRequest++;
-        const rows = $('providerRows');
-        rows.replaceChildren();
-        $('providerTable').hidden = true;
+        const plazas = $('modelPlazas');
+        plazas.replaceChildren();
+        if (state.page !== 'models') return;
         $('modelCount').textContent = '—';
         const types = ['text', 'image', 'video'];
         for (const type of types) $(`${type}ModelCount`).textContent = '0';
@@ -1094,13 +1206,14 @@
         if (state.accountStatus === 'error') return showMessage('providerState', '账户信息加载失败，暂时无法选择 Provider。', {error: true, retry: loadAccount});
         if (state.modelStatus === 'error') return showMessage('providerState', state.modelError, {error: true, retry: loadModels});
         if (state.accountStatus !== 'ready' || state.modelStatus !== 'ready') return showMessage('providerState', '正在加载模型…', {loading: true});
+        const keyIndex = state.modelIndex;
+        const keyObj = accountKeys()[keyIndex];
+        if (!keyObj) return showMessage('providerState', accountKeys().length ? '该 API Key 不存在，请从左侧重新选择模型广场。' : '先在 API Key 页新建 API Key，再为它选择渠道。');
         const dollar2cny = numeric(state.models.dollar2cny);
-        document.querySelectorAll('.provider-exchange-rate').forEach(element => {
-            element.textContent = dollar2cny > 0 ? `实时汇率(1$=${dollar2cny}¥)` : '实时汇率暂不可用';
-        });
+        const exchangeText = dollar2cny > 0 ? `实时汇率(1$=${dollar2cny}¥)` : '实时汇率暂不可用';
         const models = Object.entries(state.models.model || {}).map(([name, config]) => ({
             name, config, providers: availableProviders(config), owner: (typeof config?.owner === 'string' && config.owner.trim()) || '其他'
-        })).filter(item => item.providers.length || state.account.selected_provider?.[item.name]);
+        })).filter(item => item.providers.length || keyObj.providers?.[item.name]);
         const ownerFilter = $('modelOwner');
         const selectedOwner = ownerFilter.value;
         const owners = new Set(models.map(item => item.owner));
@@ -1111,61 +1224,91 @@
         $('modelCount').textContent = String(entries.length);
         const query = $('modelSearch').value.trim().toLocaleLowerCase();
         const visible = entries.filter(item => supportsModelType(item.config, state.modelType) && item.name.toLocaleLowerCase().includes(query));
-        if (!visible.length) return showMessage('providerState', query || ownerFilter.value ? '没有找到匹配的模型，试试其他筛选条件。' : '暂无可用的模型。');
-        $('providerState').hidden = true;
-        $('providerTable').hidden = false;
-        visible.forEach(({name, config, providers}) => {
-            const row = node('div', 'provider-row');
-            const info = node('div', 'model-info');
-            const label = node(state.modelType === 'video' ? 'a' : 'span', 'model-name', name);
-            if (state.modelType === 'video') label.href = `/video/?model=${encodeURIComponent(name)}`;
-            info.append(label);
-            if (typeof config.log === 'string' && config.log.trim()) info.append(createModelLogButton(name, config.log));
-            if (priceFormats.has(config.price?.format)) info.append(createPriceButton(name));
-            const select = node('select', 'provider-select');
-            select.dataset.model = name;
-            select.setAttribute('aria-label', `${name} Provider`);
-            providers.forEach(id => {
-                const provider = modelProviderPrice(config, id);
-                const price = providerPrice(provider, true);
-                const ratio = officialPriceRatio(config.price, provider);
-                const ratioText = ratio === null ? '' : String(Number(ratio.toPrecision(3)));
-                const option = node('option', '', `${id} · ${price}${ratioText ? ` (x${ratioText})` : ''}`);
-                option.value = id;
-                option.dataset.price = price;
-                option.dataset.ratio = ratioText;
-                select.append(option);
+        if (!visible.length) {
+            showMessage('providerState', query || ownerFilter.value ? '没有找到匹配的模型，试试其他筛选条件。' : '暂无可用的模型。');
+        } else {
+            $('providerState').hidden = true;
+            const panel = node('section', 'panel provider-panel plaza-panel');
+            panel.setAttribute('aria-label', `API Key${keyIndex + 1}`);
+            const heading = node('div', 'panel-heading provider-heading');
+            const titleBox = node('div');
+            const title = node('h2', '', `API Key${keyIndex + 1} `);
+            title.append(node('span', 'count-badge', String(visible.length)));
+            const keyLabel = keyObj.name ? `「${keyObj.name}」` : '该 Key ';
+            titleBox.append(title, node('p', '', `${keyLabel}调用以下渠道选择`));
+            heading.append(titleBox);
+            panel.append(heading);
+            const table = node('div', 'provider-table');
+            const tableHead = node('div', 'provider-table-heading');
+            tableHead.setAttribute('aria-hidden', 'true');
+            const mid = node('span', '', 'Provider · 本站单价（¥） · ');
+            mid.append(node('span', 'provider-exchange-rate', exchangeText));
+            tableHead.append(node('span', '', '模型'), mid, node('span', '', '近 24h 成功率'), node('span', '', '平均延迟 / TPS'));
+            const mobileExchange = node('div', 'provider-mobile-exchange');
+            mobileExchange.append(node('span', 'provider-exchange-rate', exchangeText));
+            const rows = node('div', 'provider-rows');
+            table.append(tableHead, mobileExchange, rows);
+            panel.append(table);
+            const footer = node('div', 'provider-footer');
+            const status = node('span', 'provider-status', '切换 Provider 后，下次调用生效。');
+            status.setAttribute('role', 'status');
+            footer.append(status);
+            panel.append(footer);
+            visible.forEach(({name, config, providers}) => {
+                const row = node('div', 'provider-row');
+                const info = node('div', 'model-info');
+                const label = node(state.modelType === 'video' ? 'a' : 'span', 'model-name', name);
+                if (state.modelType === 'video') label.href = `/video/?model=${encodeURIComponent(name)}`;
+                info.append(label);
+                if (typeof config.log === 'string' && config.log.trim()) info.append(createModelLogButton(name, config.log));
+                if (priceFormats.has(config.price?.format)) info.append(createPriceButton(name));
+                const select = node('select', 'provider-select');
+                select.dataset.model = name;
+                select.dataset.key = keyObj.key;
+                select.setAttribute('aria-label', `${name} Provider（apikey${keyIndex + 1}）`);
+                providers.forEach(id => {
+                    const provider = modelProviderPrice(config, id);
+                    const price = providerPrice(provider, true);
+                    const ratio = officialPriceRatio(config.price, provider);
+                    const ratioText = ratio === null ? '' : String(Number(ratio.toPrecision(3)));
+                    const option = node('option', '', `${id} · ${price}${ratioText ? ` (x${ratioText})` : ''}`);
+                    option.value = id;
+                    option.dataset.price = price;
+                    option.dataset.ratio = ratioText;
+                    select.append(option);
+                });
+                select.value = keyObj.providers?.[name] || providers[0] || '';
+                select.disabled = state.saving || !providers.length;
+                select.addEventListener('change', () => saveProvider(name, select));
+                const stability = node('div', 'provider-stability');
+                const bars = node('div', 'stability-bars');
+                for (let i = 0; i < 12; i++) {
+                    const bar = node('span', 'stability-bar');
+                    bar.title = '暂无统计数据';
+                    bars.append(bar);
+                }
+                const axis = node('div', 'stability-axis');
+                axis.append(node('span', '', '24h 前'), node('span', '', '现在'));
+                stability.append(bars, axis);
+                const performance = node('dl', 'provider-performance');
+                [['延迟 (s)', 'provider-latency'], ['TPS', 'provider-tps']].forEach(([perfTitle, className]) => {
+                    const item = node('div');
+                    item.append(node('dt', '', perfTitle), node('dd', className, '—'));
+                    performance.append(item);
+                });
+                row.append(info, createProviderPicker(select), stability, performance);
+                rows.append(row);
             });
-            select.value = state.account.selected_provider?.[name] || providers[0] || '';
-            select.disabled = state.saving || !providers.length;
-            select.addEventListener('change', () => saveProvider(name, select));
-            const stability = node('div', 'provider-stability');
-            const bars = node('div', 'stability-bars');
-            for (let i = 0; i < 12; i++) {
-                const bar = node('span', 'stability-bar');
-                bar.title = '暂无统计数据';
-                bars.append(bar);
-            }
-            const axis = node('div', 'stability-axis');
-            axis.append(node('span', '', '24h 前'), node('span', '', '现在'));
-            stability.append(bars, axis);
-            const performance = node('dl', 'provider-performance');
-            [['延迟 (s)', 'provider-latency'], ['TPS', 'provider-tps']].forEach(([title, className]) => {
-                const item = node('div');
-                item.append(node('dt', '', title), node('dd', className, '—'));
-                performance.append(item);
-            });
-            row.append(info, createProviderPicker(select), stability, performance);
-            rows.append(row);
-        });
-        if (state.page === 'models') loadStability();
+            plazas.append(panel);
+            loadStability();
+        }
     }
     function setSaving(value) {
         state.saving = value;
         updateRefresh();
         $('logoutButton').disabled = value;
         updateKeyButtons();
-        $('confirmRotate').disabled = value;
+        $('confirmDelete').disabled = value;
         if (value) hideProviderOptions();
         document.querySelectorAll('.provider-select').forEach(select => {
             select.disabled = value || !select.options.length;
@@ -1175,40 +1318,47 @@
     async function saveProvider(model, select) {
         if (state.saving) return;
         const selected = select.value;
+        const keyStr = select.dataset.key;
         const trigger = select.parentElement.querySelector('.provider-select-trigger');
         const restoreFocus = document.activeElement === trigger;
+        const statusEl = select.closest('.provider-panel')?.querySelector('.provider-status') || document.querySelector('.provider-status');
         updateSitePrice();
         setSaving(true);
-        $('providerStatus').classList.remove('error-text');
-        $('providerStatus').textContent = `正在保存 ${model}…`;
+        statusEl?.classList.remove('error-text');
+        if (statusEl) statusEl.textContent = `正在保存 ${model}…`;
         try {
-            const data = await api('/api/gpt5_apikey', {model, provider: selected});
+            const data = normalizeAccountData(await api('/api/gpt5_apikey', {change_provider: {apikey: keyStr, model, provider: selected}}));
             if (state.accountStatus !== 'ready') return;
-            // Only merge this change; other response fields may predate a key rotation or account refresh.
-            const saved = data.selected_provider?.[model];
-            state.account.selected_provider = {...state.account.selected_provider, [model]: saved};
+            if (!validAccountData(data)) throw new Error('服务器返回的账户数据异常。');
+            state.account.keys = data.keys;
+            renderModelNav();
+            const saved = data.keys.find(item => item.key === keyStr)?.providers?.[model];
             if (saved !== selected) throw new Error('Provider 未保存，请重试');
-            $('providerStatus').textContent = `${model} 已切换至 ${selected}`;
             toast('Provider 已保存');
             renderProviders();
+            // renderProviders 会重建面板，需写入新的状态元素
+            const current = [...document.querySelectorAll('.provider-select')].find(item => item.dataset.key === keyStr);
+            const newStatus = current?.closest('.provider-panel').querySelector('.provider-status');
+            if (newStatus) newStatus.textContent = `${model} 已切换至 ${selected}`;
         } catch (error) {
             if (error.auth) expireSession();
-            select.value = state.account?.selected_provider?.[model] || select.options[0]?.value || '';
+            select.value = findAccountKey(keyStr)?.providers?.[model] || select.options[0]?.value || '';
+            syncProviderSelect(select);
             updateSitePrice();
-            $('providerStatus').classList.add('error-text');
-            $('providerStatus').textContent = `保存失败：${error.message}`;
+            statusEl?.classList.add('error-text');
+            if (statusEl) statusEl.textContent = `保存失败：${error.message}`;
             toast(`保存失败：${error.message}`, true);
         } finally {
             setSaving(false);
             if (restoreFocus && (document.activeElement === document.body || document.activeElement === trigger)) {
-                const current = [...document.querySelectorAll('.provider-select')].find(item => item.dataset.model === model);
+                const current = [...document.querySelectorAll('.provider-select')].find(item => item.dataset.model === model && item.dataset.key === keyStr);
                 current?.parentElement.querySelector('.provider-select-trigger').focus({preventScroll: true});
             }
         }
     }
     async function loadStability() {
         const id = ++state.stabilityRequest;
-        const rows = [...$('providerRows').children].map(row => {
+        const rows = [...document.querySelectorAll('.provider-row')].map(row => {
             const select = row.querySelector('select');
             return {row, key: select.value && `${select.dataset.model}_${select.value}`};
         }).filter(item => item.key);
@@ -1223,15 +1373,16 @@
             row.querySelector('.provider-tps').textContent = '—';
         });
         try {
-            const data = await api('/api/gpt5_askstable', rows.map(item => item.key));
+            const data = await api('/api/gpt5_askstable', [...new Set(rows.map(item => item.key))]);
             if (id !== state.stabilityRequest) return;
             rows.forEach(({row, key}) => renderStability(row, data[key]));
         } catch (error) {
             if (id !== state.stabilityRequest) return;
             if (error.auth) return expireSession();
             rows.forEach(({row}) => row.querySelectorAll('.stability-bar').forEach(bar => { bar.title = '统计数据加载失败'; }));
-            $('providerStatus').classList.add('error-text');
-            $('providerStatus').textContent = '稳定性数据加载失败，可点击刷新数据重试。';
+            const statusEl = document.querySelector('.provider-status');
+            statusEl?.classList.add('error-text');
+            if (statusEl) statusEl.textContent = '稳定性数据加载失败，可点击刷新数据重试。';
         }
     }
     function renderStability(row, raw) {
@@ -1279,33 +1430,75 @@
         }
         toast(`${label} 已复制`);
     }
-    async function rotateKey(suffix) {
+    async function createKey() {
         if (state.saving || state.accountStatus !== 'ready') return;
         setSaving(true);
-        $('rotateError').hidden = true;
-        $('confirmRotate').textContent = '正在重置…';
         try {
-            const data = await api('/api/gpt5_apikey', {['rotate' + suffix]: true});
-            const field = 'api_key' + suffix;
-            if (typeof data[field] !== 'string' || !data[field].startsWith('sk-')) throw new Error('服务器没有返回有效的新密钥。');
+            const data = normalizeAccountData(await api('/api/gpt5_apikey', {create: true}));
+            if (!validAccountData(data)) throw new Error('服务器返回的账户数据异常。');
             if (state.accountStatus !== 'ready') return;
-            const input = $('apiKeyValue' + suffix);
-            state.account[field] = data[field];
-            setKeyVisible(suffix, false);
-            input.value = data[field];
-            $('rotateDialog').close();
-            toast(`${input.labels[0].textContent}已重置，旧密钥已失效。`);
+            state.account.keys = data.keys;
+            renderAccount();
+            renderProviders();
+            toast('API Key 已创建');
+        } catch (error) {
+            if (error.auth) expireSession();
+            toast(`创建失败：${error.message}`, true);
+        } finally {
+            setSaving(false);
+        }
+    }
+    async function renameKey(keyStr, input) {
+        if (state.saving || state.accountStatus !== 'ready') return;
+        const name = input.value;
+        setSaving(true);
+        try {
+            const data = normalizeAccountData(await api('/api/gpt5_apikey', {key: keyStr, name}));
+            if (!validAccountData(data)) throw new Error('服务器返回的账户数据异常。');
+            if (state.accountStatus !== 'ready') return;
+            state.account.keys = data.keys;
+            renderModelNav();
+            renderProviders();
+            toast('备注已保存');
+        } catch (error) {
+            if (error.auth) expireSession();
+            input.value = findAccountKey(keyStr)?.name || '';
+            toast(`保存失败：${error.message}`, true);
+        } finally {
+            setSaving(false);
+        }
+    }
+    function openDeleteDialog(keyStr, label) {
+        $('deleteTitle').textContent = `删除 ${label}`;
+        $('deleteError').hidden = true;
+        $('confirmDelete').onclick = () => deleteKey(keyStr, label);
+        $('deleteDialog').showModal();
+    }
+    async function deleteKey(keyStr, label) {
+        if (state.saving || state.accountStatus !== 'ready') return;
+        setSaving(true);
+        $('deleteError').hidden = true;
+        $('confirmDelete').textContent = '正在删除…';
+        try {
+            const data = normalizeAccountData(await api('/api/gpt5_apikey', {delete_key: keyStr}));
+            if (!validAccountData(data)) throw new Error('服务器返回的账户数据异常。');
+            if (state.accountStatus !== 'ready') return;
+            state.account.keys = data.keys;
+            $('deleteDialog').close();
+            renderAccount();
+            renderProviders();
+            toast(`${label}已删除。`);
         } catch (error) {
             if (error.auth) {
                 expireSession();
-                $('rotateDialog').close();
+                $('deleteDialog').close();
             } else {
-                $('rotateError').textContent = `${error.message} 如请求已送达服务器，请刷新确认当前密钥。`;
-                $('rotateError').hidden = false;
+                $('deleteError').textContent = error.message;
+                $('deleteError').hidden = false;
             }
         } finally {
             setSaving(false);
-            $('confirmRotate').textContent = '确认重置';
+            $('confirmDelete').textContent = '确认删除';
         }
     }
 
@@ -1573,6 +1766,30 @@
         document.body.style.overflow = visible ? 'hidden' : '';
         if (visible) $('sidebar').querySelector('a').focus();
     }
+    function updateNavLink(link) {
+        const active = link.dataset.page === state.page && (state.page !== 'models' || link.hash === `#models-${state.modelIndex + 1}`);
+        link.classList.toggle('active', active);
+        if (active) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+    }
+    function renderModelKeyHint() {
+        const current = state.page === 'models' && state.accountStatus === 'ready' && accountKeys()[state.modelIndex];
+        $('modelKeyHint').textContent = current ? `对应密匙 sk-****${current.key.slice(-4)}` : '';
+    }
+    function renderModelNav() {
+        renderModelKeyHint();
+        const template = $('modelNavTemplate');
+        document.querySelectorAll('[data-page="models"]').forEach(link => link.remove());
+        if (state.accountStatus !== 'ready') return;
+        accountKeys().forEach(({name}, index) => {
+            const link = template.content.firstElementChild.cloneNode(true);
+            link.href = `#models-${index + 1}`;
+            link.title = `模型广场 ${index + 1}${name ? ` · ${name}` : ''}`;
+            link.querySelector('.model-nav-label').textContent = link.title;
+            template.before(link);
+            updateNavLink(link);
+        });
+    }
     function route() {
         hideProviderOptions();
         hideTokenDetail();
@@ -1580,25 +1797,34 @@
         hideModelLog();
         setAccountMenu(false);
         const requested = location.hash.slice(1);
-        const page = Object.hasOwn(pages, requested) ? requested : 'overview';
-        const changed = state.page !== page;
+        const modelRoute = /^models(?:-([1-9]\d*))?$/.exec(requested);
+        const page = modelRoute ? 'models' : Object.hasOwn(pages, requested) ? requested : 'overview';
+        const modelIndex = Number(modelRoute?.[1] || 1) - 1;
+        const changed = state.page !== page || state.modelIndex !== modelIndex;
         state.page = page;
-        const [title, eyebrow, description] = pages[page];
+        state.modelIndex = modelIndex;
+        const [pageTitle, eyebrow, description] = pages[page];
+        const title = page === 'models' ? `${pageTitle} ${modelIndex + 1}` : pageTitle;
         document.title = `${title} · NEUQ Console`;
         $('breadcrumbTitle').textContent = title;
         $('pageTitle').textContent = title;
+        renderModelKeyHint();
         $('pageEyebrow').textContent = eyebrow;
         $('pageDescription').textContent = description;
         Object.keys(pages).forEach(key => { $(`${key}Page`).hidden = key !== page; });
-        document.querySelectorAll('[data-page]').forEach(link => {
-            const active = link.dataset.page === page;
-            link.classList.toggle('active', active);
-            if (active) link.setAttribute('aria-current', 'page');
-            else link.removeAttribute('aria-current');
-        });
+        document.querySelectorAll('[data-page]').forEach(updateNavLink);
         if ($('sidebar').contains(document.activeElement) && mobile.matches) $('menuToggle').focus();
         setMenu(false);
-        if (page !== 'credentials') keySuffixes.forEach(suffix => setKeyVisible(suffix, false));
+        if (page !== 'credentials') document.querySelectorAll('#keyList .api-key-value').forEach(input => {
+            input.type = 'password';
+            const toggle = input.parentElement.querySelector('.icon-button');
+            if (toggle) {
+                const label = input.labels[0]?.textContent || 'API Key';
+                toggle.title = `显示 ${label}`;
+                toggle.setAttribute('aria-label', toggle.title);
+                toggle.setAttribute('aria-pressed', 'false');
+            }
+        });
         if (page === 'wallet') renderWallet();
         if (page === 'history' && !state.logLoaded && !state.logLoading) loadLogs();
         if (page === 'models' && changed) renderProviders();
@@ -1608,8 +1834,10 @@
     async function refresh() {
         if (state.pending || state.saving) return;
         if (state.page === 'history') return loadLogs();
-        $('providerStatus').classList.remove('error-text');
-        $('providerStatus').textContent = '切换 Provider 后，下次调用生效。';
+        document.querySelectorAll('.provider-status').forEach(element => {
+            element.classList.remove('error-text');
+            element.textContent = '切换 Provider 后，下次调用生效。';
+        });
         await Promise.allSettled([loadAccount(), loadModels(), loadUser()]);
     }
 
@@ -1641,10 +1869,11 @@
     });
     $('menuToggle').addEventListener('click', () => setMenu(!$('sidebar').classList.contains('open')));
     $('sidebarBackdrop').addEventListener('click', () => { setMenu(false); $('menuToggle').focus(); });
-    document.querySelectorAll('[data-page]').forEach(link => link.addEventListener('click', () => {
+    $('sidebar').addEventListener('click', event => {
+        if (!event.target.closest('[data-page]')) return;
         if (mobile.matches) $('menuToggle').focus();
         setMenu(false);
-    }));
+    });
     mobile.addEventListener('change', () => setMenu(false));
     document.addEventListener('keydown', event => {
         if (event.key === 'Escape') hideTokenDetail();
@@ -1679,19 +1908,7 @@
         const rect = dialog.getBoundingClientRect();
         if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();
     }));
-    for (const suffix of keySuffixes) {
-        const input = $('apiKeyValue' + suffix);
-        const label = input.labels[0].textContent;
-        $('toggleApiKey' + suffix).addEventListener('click', () => setKeyVisible(suffix, input.type === 'password'));
-        $('copyApiKey' + suffix).addEventListener('click', () => copyValue(input.id, label));
-        $('copyBaseUrl' + suffix).addEventListener('click', () => copyValue('baseUrlValue' + suffix, 'Base URL'));
-        $('rotateApiKey' + suffix).addEventListener('click', () => {
-            $('rotateTitle').textContent = '重置 ' + label;
-            $('rotateError').hidden = true;
-            $('confirmRotate').onclick = () => rotateKey(suffix);
-            $('rotateDialog').showModal();
-        });
-    }
+    $('createApiKey').addEventListener('click', createKey);
     $('modelSearch').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderProviders, 180); });
     $('modelOwner').addEventListener('change', renderProviders);
     document.querySelectorAll('[data-model-type]').forEach(button => button.addEventListener('click', () => {

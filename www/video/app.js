@@ -143,6 +143,37 @@
         }
     });
 
+    function pickWebApiKey(keys) {
+        const chosen = keys[0];
+        if (chosen && typeof chosen.key === 'string' && chosen.key.startsWith('sk-')) return chosen;
+        return null;
+    }
+
+    function normalizeAccountData(data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data) || Array.isArray(data.keys)) return data;
+        const map = data.key && typeof data.key === 'object' && !Array.isArray(data.key) ? data.key : {};
+        const names = data.names && typeof data.names === 'object' && !Array.isArray(data.names) ? data.names : {};
+        return {...data, keys: Object.entries(map).map(([key, providers]) => ({
+            key,
+            name: typeof names[key] === 'string' ? names[key] : '',
+            providers: providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {}
+        }))};
+    }
+
+    async function loadAccount() {
+        let data = normalizeAccountData(await request('/api/gpt5_apikey', {method: 'POST', body: '{}'}));
+        let keys = Array.isArray(data?.keys) ? data.keys : [];
+        if (!keys.length) {
+            data = normalizeAccountData(await request('/api/gpt5_apikey', {method: 'POST', body: JSON.stringify({create: true})}));
+            keys = Array.isArray(data?.keys) ? data.keys : [];
+        }
+        const chosen = pickWebApiKey(keys);
+        if (!chosen) throw new Error('服务器没有返回有效的 API Key');
+        data.api_key = chosen.key;
+        data.selected_provider = chosen.providers || {};
+        return data;
+    }
+
     async function init() {
         const user = await request('/api/user');
         byId('account').textContent = user.name || '未登录';
@@ -152,7 +183,7 @@
             return;
         }
         [account, catalog] = await Promise.all([
-            request('/api/gpt5_apikey', {method: 'POST', body: '{}'}),
+            loadAccount(),
             request('/api/gpt5_model_list', {method: 'POST'})
         ]);
         for (const [name, entry] of Object.entries(catalog.model)) {

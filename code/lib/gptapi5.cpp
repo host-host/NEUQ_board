@@ -33,7 +33,7 @@ static_assert(sizeof(reslog)==376,"reslog size error");
 ndb2 content_db;//con_id -> content
 ndb2 index_db;//sha256(response_id) -> con_id，sha256(video_userid_任务号) -> model\nprovider
 ndb2 history_db;//user_id -> history
-ndb2 provider_db;//userid_model -> preferred provider
+ndb2 provider_db;//sha256(apikey+model) -> preferred provider
 ndb2 cache_db;//sha256(userid,format,model,tools,system,messages前缀) -> cache_entry
 struct history{
     int n;
@@ -62,7 +62,7 @@ struct core_struct{
     http_para* a;
     const char *format,*array_name;
     user_* p;
-    bool official,keeptitle=false;
+    bool keeptitle=false;
     long long startns_p=gpt6_now_ns(),startns=0;
     json_doc req,config,providers;
     string model;
@@ -74,8 +74,8 @@ struct core_struct{
     gpt6_ret b{{providers,req}};
     reslog rl{};
     double cost=0,ori=0;
-    core_struct(http_para* http,const char* format,const char* array_name,user_* user,bool official):
-        a(http),format(format),array_name(array_name),p(user),official(official),
+    core_struct(http_para* http,const char* format,const char* array_name,user_* user):
+        a(http),format(format),array_name(array_name),p(user),
         req(http->get+http->n,http->m,READFLAG|YYJSON_READ_INSITU),config(CONFIG),providers(PROVIDER_CONFIG){}
 };
 static void mergeprice(json_mut price,json_const overrides){
@@ -130,8 +130,6 @@ bool checkpro(pro_ret&a,user_*p,json_const config,json_const providers,string& m
 }
 pro_ret gotprovider(user_*p,json_const config,json_const providers,string& model,const char*saved=0){
     pro_ret ans{},ans2{};
-    string key=(string)p->userid+"_"+model;
-    if(!saved)saved=(const char*)ndb2_got(provider_db,key.c_str(),0);
     ans.saved=saved;
     json_const pros=config["model"][model]["provider"];
     if(pros.has(saved)&&checkpro(ans,p,config,providers,model,saved))return ans;
@@ -141,39 +139,90 @@ pro_ret gotprovider(user_*p,json_const config,json_const providers,string& model
         }
     return ans;
 }
+static string provider_pref_hash(const string& apikey,const string& model){
+    char tmp[44];
+    string s=apikey+model;
+    mylib_sha256(s.data(),s.length(),tmp);
+    return tmp;
+}
 void gpt5_apikey(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
+    if(!p->token_limit&&p->admin)p->token_limit=10000000ULL;
     json_doc request(a->get+a->n,a->m);
     json_doc config(CONFIG),provider_doc(PROVIDER_CONFIG);
     json_const providers=provider_doc;
     if(!config)return my_http_error(a,"can not read gpt4.json.");
     if(!providers.IsObject())return my_http_error(a,"can not read gpt2.json.");
-    bool rotate=request["rotate"]==true;
-    string model=request["model"].valuestring(),provider=request["provider"].valuestring();
-    if(!model.empty()&&!provider.empty()) {
+    json_mut ans=request.make_object();
+    if(request["change_provider"].IsObject()){
+        json_const change=request["change_provider"];
+        const char* apikey=change["apikey"].valuestring();
+        string model=change["model"].valuestring();
+        string provider=change["provider"].valuestring();
+        apikey_info* tp=(apikey_info*)ndb2_got(apikey_db,apikey,0);
+        if(!tp||ndb2_gotmaxlen(tp)<8||memcmp(tp->userid,p->userid,8))return my_http_error(a,"Invalid apikey.");
         pro_ret tmp{};
         if(!config["model"][model]["provider"].has(provider.c_str())||!checkpro(tmp,p,config,providers,model,provider))return my_http_error(a,"Invalid provider.");
-        string key=(string)p->userid+"_"+model;
-        char* saved=(char*)ndb2_got(provider_db,key.c_str(),provider.size()+1);
-        if(saved)memcpy(saved,provider.c_str(),provider.size()+1);
+        char* saved=(char*)ndb2_got(provider_db,provider_pref_hash(apikey,model).c_str(),provider.size()+1);
+        if(!saved)return my_http_error(a,"Cannot save provider.");
+        memcpy(saved,provider.c_str(),provider.size()+1);
     }
-    char apikey[31],apikey2[31];
-    if(!get_apikey(p,APIKEY_NORMAL,rotate,apikey)||!get_apikey(p,APIKEY_OFFICIAL,request["rotate2"]==true,apikey2))return ERROR(H500,"Cannot get API key.");
-    if(!p->token_limit&&p->admin)p->token_limit=10000000ULL;
-    json_mut ans=request.make_object(),selected=request.make_object();
-    ans.insert("api_key",apikey);
-    ans.insert("api_key2",apikey2);
+    if(request["create"]==true){
+        char key[31];
+        const char* name=request["name"].valuestring();
+        if(strlen(name)>=256)return my_http_error(a,"name too long.");
+        create_apikey(p,name,key);
+        ans.insert("create",key);
+    }
+    if(((json_const)request).has("delete_key")){
+        const char* dk=request["delete_key"].valuestring();
+        char* p1=(char*)ndb2_got(apikey_db,dk,0);
+        if(!p1||ndb2_gotmaxlen(p1)<8||memcmp(p1,p->userid,8))return my_http_error(a,"Invalid API key.");
+        ndb2_del(apikey_db,dk);
+        for(json_obj_iter item(config["model"]);item.next();){
+            string h=provider_pref_hash(dk,item.key().valuestring());
+            ndb2_del(provider_db,h.c_str());
+        }
+        ans.insert("delete_key",dk);
+    }
+    if(((json_const)request).has("key")&&((json_const)request).has("name")){
+        const char* rk=request["key"].valuestring();
+        const char* name=request["name"].valuestring();
+        if(strlen(name)>=256)return my_http_error(a,"name too long.");
+        apikey_info* tp=(apikey_info*)ndb2_got(apikey_db,rk,0);
+        if(!tp||ndb2_gotmaxlen(tp)<8||memcmp(tp->userid,p->userid,8))return my_http_error(a,"Invalid API key.");
+        if(ndb2_gotmaxlen(tp)<(ll)sizeof(apikey_info)){
+            tp=(apikey_info*)ndb2_got(apikey_db,rk,sizeof(apikey_info));
+            if(!tp)return my_http_error(a,"Invalid API key.");
+            memset((char*)tp+8,0,sizeof(apikey_info)-8);
+        }
+        memset(tp->name,0,sizeof(tp->name));
+        memcpy(tp->name,name,strlen(name));
+    }
     ans.insert("token_limit",p->token_limit);
     ans.insert("token_used",p->token_used);
     ans.insert("admin",p->admin!=0);
-    for(json_obj_iter item(config["model"]);item.next();) {
-        string model=item.key().valuestring();
-        pro_ret sel=gotprovider(p,config,providers,model);
-        if(sel.providers.size()>0)selected.put(model.c_str(),sel.isauto?"auto":sel.providers[0].provider.c_str());
-        else if(sel.modelava&&sel.saved)selected.put(model.c_str(),(string(sel.saved)+"(已失效)").c_str());
+    ans.insert_nocpy("key",request.make_object());
+    json_mut names=request.make_object();
+    char kb[48]={0};
+    while(apikey_info* v=(apikey_info*)ndb2_next(apikey_db,kb)){
+        if(ndb2_gotmaxlen(v)<8||memcmp(v->userid,p->userid,8))continue;
+        if(ndb2_gotmaxlen(v)>=(ll)sizeof(apikey_info)){
+            const char* nm=(const char*)v->name;
+            names.insert(kb,string(nm,strnlen(nm,sizeof(v->name))));
+        }else names.insert(kb,"");
+        json_mut an=request.make_object();
+        for(json_obj_iter item(config["model"]);item.next();) {
+            string model=item.key().valuestring();
+            const char* saved=(const char*)ndb2_got(provider_db,provider_pref_hash(kb,model).c_str(),0);
+            pro_ret sel=gotprovider(p,config,providers,model,saved);
+            if(sel.providers.size()>0)an.put(model.c_str(),sel.isauto?"auto":sel.providers[0].provider.c_str());
+            else if(sel.modelava&&sel.saved)an.put(model.c_str(),(string(sel.saved)+"(已失效)").c_str());
+        }
+        ans["key"].insert(kb,an);
     }
-    ans.insert_nocpy("selected_provider",selected);
+    ans.insert_nocpy("names",names);
     http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void gpt5_log(core_struct& c) {
@@ -558,13 +607,10 @@ static void gpt5_video_work(core_struct& core,gpt6_req& request){
     core.b.upload_bytes=uploaded;
 }
 void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
-    string requested_provider;
     if(a->m>128*1024*1024)return ERROR(H400,"请求体太长了");
     string key=gpt5_request_key(a);
     user_* user=getuser_by_apikey(key.c_str());
     if(!user)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    bool official=!memcmp(user->apikey2,key.c_str()+3,28);
-    if(!official&&memcmp(user->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
     if(strcmp(format,"video_ask")==0){
         const char* begin=strstr(a->get,"/videos/")+8;
         string id(begin,strcspn(begin,"? "));
@@ -579,7 +625,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         gpt6_work3(request);
         return;
     }
-    core_struct c(a,format,array_name,user,official);
+    core_struct c(a,format,array_name,user);
     json_const providers=c.providers;
     c.model=gpt6_request_model(a,c.req,format);
     if(!c.config["model"].has(c.model))return ERROR(H400,"Model not found or provider error.");
@@ -590,9 +636,9 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         return http_send(a,H400 Hc0 Hjson,b.c_str(),b.size());
     }
     c.keeptitle=c.req["keeptitle"]==true;
-    requested_provider=c.official?c.config["model"][c.model]["of"].valuestring():c.req["nit_web_provider"].valuestring();
-    c.proret=gotprovider(c.p,c.config,providers,c.model,requested_provider.empty()?nullptr:requested_provider.c_str());
-    if(c.official&&(c.proret.providers.empty()||requested_provider.empty()||requested_provider=="auto"))return ERROR(H400,"该模型无官渠可用");
+    const char*requested_provider=c.req["nit_web_provider"].valuestring();
+    if(!*requested_provider)requested_provider=(const char*)ndb2_got(provider_db,provider_pref_hash(key,c.model).c_str(),0);
+    c.proret=gotprovider(c.p,c.config,providers,c.model,requested_provider);
     if(c.proret.providers.empty())return c.proret.modelava?ERROR(H400,"你选择的渠道已失效，请选择其他渠道"):ERROR(H400,"Model not found.");
     if(c.p->token_used>=c.p->token_limit)return ERROR(H400,"余额不足，访问 https://www.neuqboard.cn/token 获取更多信息");
     c.want=c.proret.isauto?gpt5_cache_want(c):0;//只有auto渠道fake缓存
@@ -616,7 +662,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         c.headsend=c.b.req.headsend;
         c.b.start_ns=c.startns_p;
         c.startns_p=c.b.end_ns;
-        if((c.b.stable==0||c.config["file"]==true)&&!c.official)makelog(c);//写入日志文件
+        if(c.b.stable==0||c.config["file"]==true)makelog(c);//写入日志文件
         if(!c.b.send){
             if(!c.startns)c.startns=c.b.start_ns;
             if(c.b.end_ns-c.startns>(135)*1000000000ll){//2分钟后就不再重试渠道了
@@ -664,7 +710,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         }
     }
     if(c.config["nohistory"]==true)return;//可以在配置文件里不让进历史记录（磁盘要满了的临时处理方法）
-    if(!array_name||c.official)return;//image 不进历史记录功能
+    if(!array_name)return;//image 不进历史记录功能
     json_doc history_doc,old_doc;
     json_mut input=history_doc.make(c.req[array_name]);
     c.b.req.message.val=nullptr;
@@ -760,8 +806,6 @@ void gpt5_models(http_para* a) {
     string key=gpt5_request_key(a);
     user_* p=getuser_by_apikey(key.c_str());
     if(!p)return http_send(a,H404 Hc0 Htxt,"Not Found",0);
-    bool official=!memcmp(p->apikey2,key.c_str()+3,28);
-    if(!official&&memcmp(p->apikey1,key.c_str()+3,28))return http_send(a,H404 Hc0 Htxt,"Not Found",0);
     json_doc config_doc(CONFIG),provider_doc(PROVIDER_CONFIG);
     json_const config=config_doc,providers=provider_doc;
     if(!config)return http_send(a,H500 Hjson Hc0,"{\"error\":{\"message\":\"can not read gpt4.json.\"}}",0);
@@ -770,11 +814,9 @@ void gpt5_models(http_para* a) {
     for(json_obj_iter entry(config["model"]);entry.next();) {
         json_const model=entry.value();
         bool available=false;
-        string of=model["of"].valuestring();
         for(json_arr_iter provider(model["provider"]);provider.next();) {
             const char* name=provider.value().valuestring();
             json_const conf=providers[name];
-            if(official&&(name!=of||of.empty()||of=="auto"||!conf.IsObject()))continue;
             if(conf&&(p->admin||conf["public"]==true)) {
                 available=true;
                 break;

@@ -9,7 +9,7 @@
 #define ll long long
 #include"check48.h"
 ndb2 user/*id(8B字符串)->user_*/,name2id/*char[24]->id(8B字符串)*/;
-ndb2 apikey_db/*完整27位密钥->userid(8B)*/;
+ndb2 apikey_db/*完整30位密钥->apikey_info*/;
 void user_init(){
 	user=ndb2_init("/web/res/pri/user.ndb2");
 	name2id=ndb2_init("/web/res/pri/name2id.ndb2");//id:8
@@ -59,33 +59,22 @@ user_* getuser_by_id(const char* id){
 }
 user_* getuser_by_apikey(const char* key){
 	if(!apikey_db||strlen(key)!=30||strncmp(key,"sk-",3))return 0;
-	ll* owner=(ll*)ndb2_got(apikey_db,key+3,0);
+	ll* owner=(ll*)ndb2_got(apikey_db,key,0);
 	if(!owner)return 0;
 	ll id=__atomic_load_n(owner,__ATOMIC_ACQUIRE);
 	return id?getuser_by_id((const char*)&id):0;
 }
-int get_apikey(user_* account,apikey_type type,int rotate,char key[31]){
-	static int apikey_lock;
-	if(!apikey_db)return 0;
-	char* stored=type==APIKEY_OFFICIAL?account->apikey2:account->apikey1;
+void create_apikey(user_* p,const char* name,char key[31]){
 	memcpy(key,"sk-",3);
-	LOCK(&apikey_lock);
-	bool exists=strnlen(stored,28)==27;
-	if(rotate||!exists){
-		key[30]=0;
-		do{
-			mylib_random_string(key+3,27);
-		}while(ndb2_got(apikey_db,key+3,0));
-		ll* owner=(ll*)ndb2_got(apikey_db,key+3,8);
-		if(!owner){UNLOCK(apikey_lock);return 0;}
-		if(exists)ndb2_del(apikey_db,stored);
-		memcpy(stored,key+3,28);
-		ll id;
-		memcpy(&id,account->userid,8);
-		__atomic_store_n(owner,id,__ATOMIC_RELEASE);
-	}else memcpy(key+3,stored,28);
-	UNLOCK(apikey_lock);
-	return 1;
+	key[30]=0;
+	do{
+		mylib_random_string(key+3,27);
+	}while(ndb2_got(apikey_db,key,0));
+	apikey_info* ap=(apikey_info*)ndb2_got(apikey_db,key,sizeof(apikey_info));
+	if(!ap)return;
+	memset(ap,0,sizeof(apikey_info));
+	memcpy(ap->userid,p->userid,8);
+	if(name)memcpy(ap->name,name,min(strlen(name),sizeof(ap->name)-1));
 }
 void login(http_para* ssl){
 	char* name=ssl->get+ssl->n,*pwd=name+strlen(name)+1;
@@ -151,9 +140,6 @@ void reg(http_para* ssl){
 	memcpy(p1,&a,sizeof(user_));
 	memcpy(p1->userid,kb,8);
 	p1->userid[8]=0;
-	char key[31];
-	get_apikey(p1,APIKEY_NORMAL,0,key);
-	get_apikey(p1,APIKEY_OFFICIAL,0,key);
 	http_send(ssl,Hok Hhtml Hc0,"OK",0);
 }
 void logout(http_para *ssl){

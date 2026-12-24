@@ -223,12 +223,16 @@
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({model: selectedModel, provider: selectedProvider})
+                body: JSON.stringify({change_provider: {apikey: siteApiKey, model: selectedModel, provider: selectedProvider}})
             });
-            const {data} = await readJson(response);
-            if (data?.selected_provider) accountData = data;
-            if (data?.selected_provider?.[selectedModel] !== selectedProvider) throw new Error('Provider 未保存，请重试');
-            if (typeof data.api_key === 'string' && data.api_key.startsWith('sk-')) siteApiKey = data.api_key;
+            const {data: raw} = await readJson(response);
+            const data = normalizeAccountData(raw);
+            const chosen = Array.isArray(data?.keys) ? data.keys.find(item => item.key === siteApiKey) : null;
+            if (chosen) {
+                accountData = data;
+                accountData.selected_provider = chosen.providers || {};
+            }
+            if (chosen?.providers?.[selectedModel] !== selectedProvider) throw new Error('Provider 未保存，请重试');
             providerStatus.textContent = 'Provider 已保存';
         } catch (error) {
             providerStatus.className = 'hint provider-status error';
@@ -309,6 +313,47 @@
         return {data, text};
     }
 
+    function pickWebApiKey(keys) {
+        const chosen = keys[0];
+        if (chosen && typeof chosen.key === 'string' && chosen.key.startsWith('sk-')) return chosen;
+        return null;
+    }
+
+    function normalizeAccountData(data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data) || Array.isArray(data.keys)) return data;
+        const map = data.key && typeof data.key === 'object' && !Array.isArray(data.key) ? data.key : {};
+        const names = data.names && typeof data.names === 'object' && !Array.isArray(data.names) ? data.names : {};
+        return {...data, keys: Object.entries(map).map(([key, providers]) => ({
+            key,
+            name: typeof names[key] === 'string' ? names[key] : '',
+            providers: providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {}
+        }))};
+    }
+
+    async function fetchAccount(body) {
+        const response = await fetch('/api/gpt5_apikey', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body)
+        });
+        const {data} = await readJson(response);
+        return normalizeAccountData(data);
+    }
+
+    async function ensureAccountData() {
+        let data = await fetchAccount({});
+        let keys = Array.isArray(data?.keys) ? data.keys : [];
+        if (!keys.length) {
+            data = await fetchAccount({create: true});
+            keys = Array.isArray(data?.keys) ? data.keys : [];
+        }
+        const chosen = pickWebApiKey(keys);
+        if (!chosen) throw new Error('服务器没有返回有效的站内 API Key');
+        data.selected_provider = chosen.providers || {};
+        return {data, chosen};
+    }
+
     async function loadAccount() {
         accountLoading = true;
         siteApiKey = '';
@@ -331,22 +376,13 @@
                 return;
             }
             accountText.textContent = user.admin === true ? `${user.name} · 管理员` : `${user.name} · 普通用户`;
-            const keyResponse = await fetch('/api/gpt5_apikey', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {'Content-Type': 'application/json'},
-                body: '{}'
-            });
-            const {data} = await readJson(keyResponse);
-            if (typeof data?.api_key !== 'string' || !data.api_key.startsWith('sk-')) {
-                throw new Error('服务器没有返回有效的站内 API Key');
-            }
+            const {data, chosen} = await ensureAccountData();
             accountData = data;
             if (!await loadModels()) {
                 setAccess(false, '暂无可用图像模型');
                 return;
             }
-            siteApiKey = data.api_key;
+            siteApiKey = chosen.key;
             setAccess(true, '权限检查通过，可以开始生成。');
         } catch (error) {
             accountText.textContent = '状态读取失败';
