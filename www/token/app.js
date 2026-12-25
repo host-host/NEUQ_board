@@ -108,6 +108,9 @@
         const name = Number(log.isauto) === 1 ? 'auto' : log.provider || '—';
         return Number(log.isswitch) === 1 ? `${name}（已切换）` : name;
     }
+    function logApiKey(log) {
+        return !isRecharge(log) && typeof log.apikey === 'string' && log.apikey.length >= 4 ? `sk-***${log.apikey.slice(-4)}` : '—';
+    }
     function logInfo(log) {
         return typeof log.info === 'string' && log.info.trim() ? log.info : '';
     }
@@ -1744,7 +1747,7 @@
         time.append(node('span', 'log-date', day), ' ', node('span', 'log-time', hour));
         const model = node('td');
         model.append(node('span', 'log-model', '卡密充值'), node('span', 'log-provider', ' / 账户充值'));
-        row.append(time, model, node('td', 'muted', '—'), node('td', 'muted', '—'), node('td', 'muted', '—'),
+        row.append(time, model, node('td', 'log-key', '—'), node('td', 'muted', '—'), node('td', 'muted', '—'), node('td', 'muted', '—'),
             node('td', 'muted', '—'), node('td', 'muted', '—'), node('td', 'charged increase', logCharge(log)),
             node('td', 'log-info', logInfo(log) || '—'));
         body.append(row);
@@ -1783,7 +1786,7 @@
             } else {
                 info.textContent = '—';
             }
-            row.append(time, model, usage, first, total, node('td', '', tps(log)),
+            row.append(time, model, node('td', 'log-key', logApiKey(log)), usage, first, total, node('td', '', tps(log)),
                 node('td', '', logPrice(log)), node('td', 'charged', logCharge(log)), info);
             body.append(row);
         });
@@ -1895,8 +1898,8 @@
     }
     function exportLogs() {
         if (!state.logs.length) return;
-        const rows = [['时间', '模型', 'Provider', '类型', '实际 Token', '输入', '输出', '缓存读取', '缓存创建总量', '其中一小时缓存创建', '联网搜索（次）', '首字(s)', '总耗时(s)', 'TPS', '单价（人民币）', '实际扣费（人民币）', '附加信息']];
-        state.logs.forEach(log => rows.push([timeParts(log.time).join(' '), isRecharge(log) ? '卡密充值' : log.model || '', providerName(log),
+        const rows = [['时间', '模型', 'Provider', 'API Key 尾号', '类型', '实际 Token', '输入', '输出', '缓存读取', '缓存创建总量', '其中一小时缓存创建', '联网搜索（次）', '首字(s)', '总耗时(s)', 'TPS', '单价（人民币）', '实际扣费（人民币）', '附加信息']];
+        state.logs.forEach(log => rows.push([timeParts(log.time).join(' '), isRecharge(log) ? '卡密充值' : log.model || '', providerName(log), logApiKey(log),
             ['按总 Token 计费', '按次计费', '分项计费', '充值'][log.type] || '未知',
             numeric(log.used_tokens), numeric(log.input), numeric(log.output), numeric(log.cache), numeric(log.makecache), numeric(log.makecache_1h), numeric(log.websearch),
             duration(log.first, true), duration(log.total), tps(log), logPrice(log), logCharge(log), logInfo(log)]));

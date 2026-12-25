@@ -375,16 +375,16 @@ th:last-child, td:last-child { padding-right: 26px; }
 th:nth-child(n+3), td:nth-child(n+3) { text-align: right; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: var(--background); }
-#logTable table { table-layout: fixed; min-width: 1200px; }
+#logTable table { table-layout: fixed; min-width: 1260px; }
 #logTable th { padding-top: 10px; padding-bottom: 10px; line-height: 1.4; }
-#logTable th:nth-child(1) { width: 11%; }
-#logTable th:nth-child(2) { width: 18%; }
-#logTable th:nth-child(3) { width: 10%; }
-#logTable th:nth-child(4) { width: 7%; }
-#logTable th:nth-child(5) { width: 8%; }
-#logTable th:nth-child(6) { width: 6%; }
-#logTable th:nth-child(7) { width: 18%; }
-#logTable th:nth-child(8), #logTable th:nth-child(9) { width: 11%; }
+#logTable th:nth-child(1), #logTable th:nth-child(9), #logTable th:nth-child(10) { width: 10%; }
+#logTable th:nth-child(8) { width: 16%; }
+#logTable th:nth-child(6) { width: 8%; }
+#logTable th:nth-child(4) { width: 9%; }
+#logTable th:nth-child(5) { width: 7%; }
+#logTable th:nth-child(7) { width: 6%; }
+#logTable .log-key { width: 86px; padding-inline: 5px; text-align: center; white-space: nowrap; }
+#logTable td.log-key { font-family: var(--font-code); font-size: 12px; }
 #logTable td { padding-top: 8px; padding-bottom: 8px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
 #logTable .log-model { max-width: 100%; }
 #logTable .log-date, #logTable .log-time { display: inline-block; white-space: nowrap; }
