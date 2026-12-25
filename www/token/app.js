@@ -927,8 +927,9 @@
         const config = state.models?.model?.[pricePopoverTarget.dataset.model];
         const select = pricePopoverTarget.closest('.provider-row')?.querySelector('.provider-select');
         if (!config || !select) return hidePricePopover();
-        $('sitePriceTitle').closest('section').hidden = !select.value;
-        if (!select.value) return;
+        const showPrice = select.value && select.value !== 'ban';
+        $('sitePriceTitle').closest('section').hidden = !showPrice;
+        if (!showPrice) return;
         const price = modelProviderPrice(config, select.value);
         const itemized = priceFormats.has(price.format) && price.format !== 'per' && price.format !== 'token';
         $('sitePriceProvider').textContent = `Provider · ${select.value}`;
@@ -1065,7 +1066,8 @@
     function syncProviderSelect(select) {
         const trigger = select.parentElement.querySelector('.provider-select-trigger');
         const option = select.selectedOptions[0];
-        trigger.textContent = option ? `${option.value} · ${option.dataset.price}` : findAccountKey(select.dataset.key)?.providers?.[select.dataset.model] || '';
+        trigger.textContent = option?.dataset.price ? `${option.value} · ${option.dataset.price}`
+            : option?.textContent || findAccountKey(select.dataset.key)?.providers?.[select.dataset.model] || '';
         if (option?.dataset.ratio) trigger.append(node('span', 'provider-price-ratio', ` (x${option.dataset.ratio})`));
         trigger.disabled = select.disabled;
     }
@@ -1108,9 +1110,12 @@
             item.setAttribute('aria-selected', String(option.selected));
             item.title = option.textContent;
             const content = node('span', 'provider-option-content');
-            const price = node('span', 'provider-option-price', `· ${option.dataset.price}`);
-            if (option.dataset.ratio) price.append(node('span', 'provider-price-ratio', ` (x${option.dataset.ratio})`));
-            content.append(node('span', 'provider-option-name', option.value), price);
+            content.append(node('span', 'provider-option-name', option.dataset.price ? option.value : option.textContent));
+            if (option.dataset.price) {
+                const price = node('span', 'provider-option-price', `· ${option.dataset.price}`);
+                if (option.dataset.ratio) price.append(node('span', 'provider-price-ratio', ` (x${option.dataset.ratio})`));
+                content.append(price);
+            }
             const check = node('span', 'provider-option-check', '✓');
             check.setAttribute('aria-hidden', 'true');
             item.append(content, check);
@@ -1277,9 +1282,13 @@
                     option.dataset.ratio = ratioText;
                     select.append(option);
                 });
+                select.add(new Option('禁止调用', 'ban'));
                 select.value = keyObj.providers?.[name] || providers[0] || '';
-                select.disabled = state.saving || !providers.length;
+                select.disabled = state.saving;
                 select.addEventListener('change', () => saveProvider(name, select));
+                row.append(info, createProviderPicker(select));
+                rows.append(row);
+                if (select.value === 'ban') return;
                 const stability = node('div', 'provider-stability');
                 const bars = node('div', 'stability-bars');
                 for (let i = 0; i < 12; i++) {
@@ -1296,8 +1305,7 @@
                     item.append(node('dt', '', perfTitle), node('dd', className, '—'));
                     performance.append(item);
                 });
-                row.append(info, createProviderPicker(select), stability, performance);
-                rows.append(row);
+                row.append(stability, performance);
             });
             plazas.append(panel);
             loadStability();
@@ -1339,7 +1347,7 @@
             // renderProviders 会重建面板，需写入新的状态元素
             const current = [...document.querySelectorAll('.provider-select')].find(item => item.dataset.key === keyStr);
             const newStatus = current?.closest('.provider-panel').querySelector('.provider-status');
-            if (newStatus) newStatus.textContent = `${model} 已切换至 ${selected}`;
+            if (newStatus) newStatus.textContent = selected === 'ban' ? `${model} 已禁止调用` : `${model} 已切换至 ${selected}`;
         } catch (error) {
             if (error.auth) expireSession();
             select.value = findAccountKey(keyStr)?.providers?.[model] || select.options[0]?.value || '';
@@ -1360,7 +1368,7 @@
         const id = ++state.stabilityRequest;
         const rows = [...document.querySelectorAll('.provider-row')].map(row => {
             const select = row.querySelector('select');
-            return {row, key: select.value && `${select.dataset.model}_${select.value}`};
+            return {row, key: select.value && select.value !== 'ban' && `${select.dataset.model}_${select.value}`};
         }).filter(item => item.key);
         if (!rows.length) return;
         rows.forEach(({row}) => {

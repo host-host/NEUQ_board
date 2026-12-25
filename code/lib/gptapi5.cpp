@@ -163,7 +163,7 @@ void gpt5_apikey(http_para* a) {
         apikey_info* tp=(apikey_info*)ndb2_got(apikey_db,apikey,0);
         if(!tp||ndb2_gotmaxlen(tp)<8||memcmp(tp->userid,p->userid,8))return my_http_error(a,"Invalid apikey.");
         pro_ret tmp{};
-        if(!config["model"][model]["provider"].has(provider.c_str())||!checkpro(tmp,p,config,providers,model,provider))return my_http_error(a,"Invalid provider.");
+        if(provider!="ban")if(!config["model"][model]["provider"].has(provider.c_str())||!checkpro(tmp,p,config,providers,model,provider))return my_http_error(a,"Invalid provider.");
         char* saved=(char*)ndb2_got(provider_db,provider_pref_hash(apikey,model).c_str(),provider.size()+1);
         if(!saved)return my_http_error(a,"Cannot save provider.");
         memcpy(saved,provider.c_str(),provider.size()+1);
@@ -216,6 +216,10 @@ void gpt5_apikey(http_para* a) {
         for(json_obj_iter item(config["model"]);item.next();) {
             string model=item.key().valuestring();
             const char* saved=(const char*)ndb2_got(provider_db,provider_pref_hash(kb,model).c_str(),0);
+            if(saved&&!strcmp(saved,"ban")){
+                an.put(model.c_str(),"ban");
+                continue;
+            }
             pro_ret sel=gotprovider(p,config,providers,model,saved);
             if(sel.providers.size()>0)an.put(model.c_str(),sel.isauto?"auto":sel.providers[0].provider.c_str());
             else if(sel.modelava&&sel.saved)an.put(model.c_str(),(string(sel.saved)+"(已失效)").c_str());
@@ -636,8 +640,11 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         return http_send(a,H400 Hc0 Hjson,b.c_str(),b.size());
     }
     c.keeptitle=c.req["keeptitle"]==true;
-    const char*requested_provider=c.req["nit_web_provider"].valuestring();
-    if(!*requested_provider)requested_provider=(const char*)ndb2_got(provider_db,provider_pref_hash(key,c.model).c_str(),0);
+    const char* saved=(const char*)ndb2_got(provider_db,provider_pref_hash(key,c.model).c_str(),0);
+    const char* requested_provider=c.req["nit_web_provider"].valuestring();
+    if(saved&&!strcmp(saved,"ban"))if(!*requested_provider||getuser(string(a->get,a->n).c_str())!=user)
+        return ERROR(H403,"该 API Key 已禁止调用此模型。");//给前端开特例
+    if(!*requested_provider)requested_provider=saved;
     c.proret=gotprovider(c.p,c.config,providers,c.model,requested_provider);
     if(c.proret.providers.empty())return c.proret.modelava?ERROR(H400,"你选择的渠道已失效，请选择其他渠道"):ERROR(H400,"Model not found.");
     if(c.p->token_used>=c.p->token_limit)return ERROR(H400,"余额不足，访问 https://www.neuqboard.cn/token 获取更多信息");
@@ -812,6 +819,8 @@ void gpt5_models(http_para* a) {
     if(!providers.IsObject())return ERROR(H500,"can not read gpt2.json.");
     json_mut data=config_doc.make_array();
     for(json_obj_iter entry(config["model"]);entry.next();) {
+        const char* saved=(const char*)ndb2_got(provider_db,provider_pref_hash(key,entry.key().valuestring()).c_str(),0);
+        if(saved&&!strcmp(saved,"ban"))continue;
         json_const model=entry.value();
         bool available=false;
         for(json_arr_iter provider(model["provider"]);provider.next();) {

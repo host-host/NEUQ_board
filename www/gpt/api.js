@@ -170,7 +170,7 @@ function availableModelVariants(name, requireAccess = true) {
 function updateSidebarProvider() {
     const selected = document.getElementById('selectButton');
     const name = selected.textContent;
-    const defaultProvider = defaultProviders[name];
+    const defaultProvider = defaultProviders[name] === 'ban' ? '禁止调用' : defaultProviders[name];
     const defaultLabel = typeof defaultProvider === 'string' && defaultProvider ? `默认(${defaultProvider})` : '默认';
     document.getElementById('sidebarProvider').textContent = modelCatalog.has(name)
         ? selected.dataset.provider || defaultLabel
@@ -303,7 +303,7 @@ function renderProviderOptions() {
     options.replaceChildren();
     if (!variants.length) return;
     const providers = new Set(['', ...variants.map(variant => variant.provider)]);
-    const defaultProvider = defaultProviders[name];
+    const defaultProvider = defaultProviders[name] === 'ban' ? '禁止调用' : defaultProviders[name];
     for (const provider of providers) {
         const row = document.createElement('div');
         row.className = 'provider-option';

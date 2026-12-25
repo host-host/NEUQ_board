@@ -19,6 +19,13 @@
     }
 
     function updatePrice() {
+        submit.disabled = busy || !model.value || !provider.value;
+        if (!provider.value) {
+            byId('price').textContent = '';
+            byId('rates').hidden = true;
+            byId('resolutions').replaceChildren();
+            return;
+        }
         const entry = catalog.model[model.value];
         const channel = provider.value === 'auto' ? entry?.auto : catalog.provider[provider.value];
         const price = {...entry?.price, ...channel?.price};
@@ -42,14 +49,16 @@
             byId('price').textContent = price.format === 'per' && Number.isFinite(amount)
                 ? `¥${Number(amount.toPrecision(8))}/次` : '请在控制台确认价格';
         }
-        submit.disabled = busy || !model.value || !provider.value;
     }
 
     function updateChannels() {
         const ids = channels(catalog.model[model.value]);
         provider.replaceChildren(...ids.map(id => new Option(id, id)));
         const saved = account.selected_provider?.[model.value];
-        if (ids.includes(saved)) provider.value = saved;
+        if (saved === 'ban') {
+            provider.prepend(new Option('禁止调用', ''));
+            provider.value = '';
+        } else if (ids.includes(saved)) provider.value = saved;
         updatePrice();
     }
 

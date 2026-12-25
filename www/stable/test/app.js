@@ -87,7 +87,8 @@
     function updateModelMeta() {
         $('modelFormat').textContent = state.catalog?.model?.[model()]
             ? `请求格式：${formatNames[modelFormat(state.catalog.model[model()])]}` : '—';
-        $('currentProvider').textContent = `账户默认渠道：${state.account?.selected_provider?.[model()] || '—'}`;
+        const saved = state.account?.selected_provider?.[model()];
+        $('currentProvider').textContent = `账户默认渠道：${saved === 'ban' ? '禁止调用' : saved || '—'}`;
     }
 
     function resetResult(row, status = 'idle') {

@@ -174,7 +174,7 @@
             ? new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 2}).format(value) : '--';
     }
 
-    function renderProviders() {
+    function renderProviders(saved = accountData?.selected_provider?.[model.value]) {
         const ids = availableProviders(model.value);
         provider.replaceChildren();
         for (const id of ids) {
@@ -183,11 +183,10 @@
             option.textContent = `${id} · ${formatProviderPrice(selectedProviderPrice(model.value, id), true)}`;
             provider.appendChild(option);
         }
-        const saved = accountData?.selected_provider?.[model.value];
         if (!ids.length || (saved && !ids.includes(saved))) {
             const option = document.createElement('option');
             option.value = '';
-            option.textContent = saved || '暂无可用 Provider';
+            option.textContent = saved === 'ban' ? '禁止调用' : saved || '暂无可用 Provider';
             option.disabled = true;
             provider.prepend(option);
             provider.value = '';
@@ -214,6 +213,7 @@
         if (providerSaving || isSubmitting || accountLoading || !provider.value) return;
         const selectedModel = model.value;
         const selectedProvider = provider.value;
+        if (accountData?.selected_provider?.[selectedModel] === 'ban') return renderProviders(selectedProvider);
         providerSaving = true;
         providerStatus.className = 'hint provider-status';
         providerStatus.textContent = '正在保存 Provider...';
@@ -597,6 +597,7 @@
             Object.assign(payload, extra);
         }
         payload.model = model.value;
+        if (accountData?.selected_provider?.[model.value] === 'ban') payload.nit_web_provider = provider.value;
         return payload;
     }
 
