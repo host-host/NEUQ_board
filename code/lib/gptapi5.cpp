@@ -70,6 +70,7 @@ struct core_struct{
     pro_ret1 provider{"",{nullptr,&config},{nullptr,&config}};
     size_t provider_index=0;
     char cachekey[44]{};
+    char keytail[5]{};//apikey最后4字节+'\0'
     int want=0,headsend=0,headsend_interval=0;
     gpt6_ret b{{providers,req}};
     reslog rl{};
@@ -204,15 +205,21 @@ void gpt5_apikey(http_para* a) {
     ans.insert("token_used",p->token_used);
     ans.insert("admin",p->admin!=0);
     ans.insert_nocpy("key",request.make_object());
-    json_mut names=request.make_object();
+    long long today=(time(0)+8*3600)/86400;
     char kb[48]={0};
     while(apikey_info* v=(apikey_info*)ndb2_next(apikey_db,kb)){
-        if(ndb2_gotmaxlen(v)<8||memcmp(v->userid,p->userid,8))continue;
-        if(ndb2_gotmaxlen(v)>=(ll)sizeof(apikey_info)){
-            const char* nm=(const char*)v->name;
-            names.insert(kb,string(nm,strnlen(nm,sizeof(v->name))));
-        }else names.insert(kb,"");
-        json_mut an=request.make_object();
+        if(memcmp(v->userid,p->userid,8))continue;
+        if(ndb2_gotmaxlen(v)<(ll)sizeof(apikey_info))v=(apikey_info*)ndb2_got(apikey_db,kb,sizeof(apikey_info));
+        if(!v)continue;//db error
+        bool is_today=(v->time+8*3600)/86400==today;
+        json_mut ua=request.make_object(),an=request.make_object();
+        ua.insert("name",v->name);
+        ua.insert_nocpy("token_all",v->token_all);
+        ua.insert_nocpy("useage_all",v->useage_all);
+        ua.insert_nocpy("calls_all",v->calls_all);
+        ua.insert_nocpy("token_today",is_today?v->token_today:0);
+        ua.insert_nocpy("useage_today",is_today?v->useage_today:0);
+        ua.insert_nocpy("calls_today",is_today?v->calls_today:0);
         for(json_obj_iter item(config["model"]);item.next();) {
             string model=item.key().valuestring();
             const char* saved=(const char*)ndb2_got(provider_db,provider_pref_hash(kb,model).c_str(),0);
@@ -224,9 +231,9 @@ void gpt5_apikey(http_para* a) {
             if(sel.providers.size()>0)an.put(model.c_str(),sel.isauto?"auto":sel.providers[0].provider.c_str());
             else if(sel.modelava&&sel.saved)an.put(model.c_str(),(string(sel.saved)+"(已失效)").c_str());
         }
-        ans["key"].insert(kb,an);
+        ua.insert_nocpy("provider",an);
+        ans["key"].insert(kb,ua);
     }
-    ans.insert_nocpy("names",names);
     http_send_json(a,Hok Hjson Hc0,ans.val);
 }
 void gpt5_log(core_struct& c) {
@@ -253,6 +260,7 @@ void gpt5_log(core_struct& c) {
     c.rl.costcache=c.b.costcache;
     c.rl.costmakecache=c.b.costmakecache;
     c.rl.costmakecache_1h=c.b.costmakecache_1h;
+    memcpy(c.rl.keytail,c.keytail,5);
     c.rl.isauto=c.b.req.isauto;
     c.rl.finish_reason=c.b.finish_reason;
     c.rl.isswitch=!c.b.send;
@@ -630,6 +638,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         return;
     }
     core_struct c(a,format,array_name,user);
+    if(key.size()>=4)memcpy(c.keytail,key.data()+key.size()-4,4);
     json_const providers=c.providers;
     c.model=gpt6_request_model(a,c.req,format);
     if(!c.config["model"].has(c.model))return ERROR(H400,"Model not found or provider error.");
@@ -694,6 +703,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         if(c.b.send==0)c.rl.useage=0;//渠道炸了，不收费
         ADD(&c.p->token_used,c.rl.useage);//加入用量
         gpt4_adduseage(c.p->userid,c.model.c_str(),array_name?c.b.used_tokens:0,c.rl.useage);
+        if(c.b.send)apikey_adduseage(key.c_str(),array_name?c.b.used_tokens:0,c.rl.useage);
         if(c.b.stable<2||c.b.stable>=1000)gpt4_addstable((c.model+"_"+c.provider.provider).c_str(),c.b.stable==1,&c.b,c.ori,c.cost,c.rl.useage);//稳定性统计
         gpt5_log(c);//写入个人日志
         // if(c.b.send&&c.b.stable==1)autotest_userok(c.model.c_str(),c.provider.provider.c_str());//自动测试顺延

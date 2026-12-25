@@ -19,6 +19,10 @@ typedef struct {
 typedef struct {
 	char userid[8];
 	char name[256];
+	long long token_all,useage_all;
+	long long token_today,useage_today;
+	long long calls_all,calls_today;
+	long long time;//最后一次更新用量时间戳
 }apikey_info;
 extern ndb2 apikey_db;
 void user_init();
@@ -26,6 +30,7 @@ user_* getuser(const char* get);
 user_* getuser_by_id(const char* id);
 user_* getuser_by_apikey(const char* key);
 void create_apikey(user_* account,const char* name,char key[31]);
+void apikey_adduseage(const char* key,long long tokens,long long useage);
 void login(http_para* ssl);
 void reg(http_para* ssl);
 void logout(http_para *ssl);

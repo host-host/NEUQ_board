@@ -247,6 +247,29 @@ main:has(#credentialsPage:not([hidden]), #modelsPage:not([hidden]), #historyPage
 .key-details { margin-bottom: 18px; background: var(--accent-soft); border: 1px solid #fed7aa; border-radius: 7px; }
 .key-details summary { padding: 12px 16px; color: #9a3412; font-weight: 600; cursor: pointer; }
 .key-details p { margin: 0; padding: 0 16px 14px; }
+.key-usage { margin: 0 0 23px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 8px; background: var(--background); }
+.key-usage-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.key-usage-title h3 { font-size: 15px; font-weight: 700; }
+.key-usage-title p { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.key-usage-periods { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.key-usage-periods button { padding: 4px 16px; border-radius: 4px; background: transparent; font-size: 12px; color: var(--muted); }
+.key-usage-periods button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-hover); box-shadow: 0 1px 3px #1c191712; font-weight: 600; }
+.key-usage-periods button:hover { color: var(--accent-hover); }
+.key-usage-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.key-usage-metric { min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.key-usage-metric-label { display: block; color: var(--muted); font-size: 12px; }
+.key-usage-metric-value { display: block; margin: 6px 0 4px; color: var(--ink); font-size: 24px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.key-usage-metric-hint { display: block; color: var(--muted); font-size: 11px; }
+.key-usage-details { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.key-usage-details summary { display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; color: #57534e; font-size: 13px; font-weight: 500; cursor: pointer; user-select: none; }
+.key-usage-details summary:hover { color: var(--accent-hover); }
+.key-usage-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.key-usage-table th, .key-usage-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: right; overflow-wrap: anywhere; }
+.key-usage-table thead th { color: var(--muted); font-size: 12px; font-weight: 400; background: var(--surface); }
+.key-usage-table th:first-child { text-align: left; }
+.key-usage-table tbody th { color: #57534e; font-weight: 500; }
+.key-usage-table tbody td { color: var(--ink); font-weight: 500; }
+.key-usage-table tbody tr:last-child th, .key-usage-table tbody tr:last-child td { border-bottom: 0; }
 .key-create-row { margin-top: 20px; }
 .input-group input.key-name-value { font-family: inherit; }
 .plaza-panel { margin-top: 20px; }
@@ -502,6 +525,10 @@ dialog::backdrop { background: #1c191755; backdrop-filter: blur(3px); }
     .key-fields { grid-template-columns: 1fr; gap: 18px; margin-top: 23px; }
     .key-footer { gap: 12px; flex-wrap: wrap; }
     .key-footer .button { padding: 8px 12px; }
+    .key-usage { padding: 16px; }
+    .key-usage-summary { grid-template-columns: 1fr; gap: 10px; }
+    .key-usage-metric { padding: 12px 14px; }
+    .key-usage-metric-value { font-size: 21px; }
     .provider-heading { padding: 20px; flex-wrap: wrap; gap: 17px; }
     .model-filters { width: 100%; }
     .search-field { flex: 1; min-width: 0; }

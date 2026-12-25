@@ -322,12 +322,11 @@
     function normalizeAccountData(data) {
         if (!data || typeof data !== 'object' || Array.isArray(data) || Array.isArray(data.keys)) return data;
         const map = data.key && typeof data.key === 'object' && !Array.isArray(data.key) ? data.key : {};
-        const names = data.names && typeof data.names === 'object' && !Array.isArray(data.names) ? data.names : {};
-        return {...data, keys: Object.entries(map).map(([key, providers]) => ({
-            key,
-            name: typeof names[key] === 'string' ? names[key] : '',
-            providers: providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {}
-        }))};
+        return {...data, keys: Object.entries(map).map(([key, raw]) => {
+            const info = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+            const providers = info.provider && typeof info.provider === 'object' && !Array.isArray(info.provider) ? info.provider : {};
+            return {key, name: typeof info.name === 'string' ? info.name : '', providers};
+        })};
     }
 
     async function fetchAccount(body) {

@@ -26,13 +26,22 @@
     function normalizeAccountData(data) {
         if (!data || typeof data !== 'object' || Array.isArray(data) || Array.isArray(data.keys)) return data;
         const map = data.key && typeof data.key === 'object' && !Array.isArray(data.key) ? data.key : {};
-        const names = data.names && typeof data.names === 'object' && !Array.isArray(data.names) ? data.names : {};
-        return {...data, keys: Object.entries(map).map(([key, providers]) => ({
-            key,
-            name: typeof names[key] === 'string' ? names[key] : '',
-            providers: providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {}
-        }))};
+        return {...data, keys: Object.entries(map).map(([key, raw]) => {
+            const info = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+            const providers = info.provider && typeof info.provider === 'object' && !Array.isArray(info.provider) ? info.provider : {};
+            return {
+                key,
+                name: typeof info.name === 'string' ? info.name : '',
+                providers,
+                usage: {
+                    all: {tokens: numeric(info.token_all), useage: numeric(info.useage_all), calls: numeric(info.calls_all)},
+                    today: {tokens: numeric(info.token_today), useage: numeric(info.useage_today), calls: numeric(info.calls_today)}
+                }
+            };
+        })};
     }
+    const keyUsagePeriod = {};
+    const keyUsageOpen = {};
     const wallet = {submitting: false};
     const CARD_CODE_PATTERN = /^[A-Za-z0-9]{40}$/;
     const usageColors = ['#f97316', '#5b8def', '#36a58b', '#a78bda', '#e7b34f', '#dc8194', '#56b5ce', '#8c94a4'];
@@ -406,6 +415,7 @@
             baseField.append(baseLabel, baseGroup);
             fields.append(keyField, nameField, baseField);
             panel.append(fields);
+            panel.append(createKeyUsage(item, label));
             const footer = node('div', 'key-footer');
             const createdText = `使用「模型广场 ${index + 1}」中选择的渠道` +
                 (item.created ? ` · 创建于 ${new Date(item.created * 1000).toLocaleString('zh-CN', {hour12: false})}` : '');
@@ -418,6 +428,88 @@
             list.append(panel);
         });
         updateKeyButtons();
+    }
+    function createKeyUsage(item, label) {
+        const usage = item.usage || {all: {tokens: 0, useage: 0, calls: 0}, today: {tokens: 0, useage: 0, calls: 0}};
+        const panel = node('section', 'key-usage');
+        panel.setAttribute('aria-label', `${label} 用量`);
+        const head = node('div', 'key-usage-head');
+        const titleBox = node('div', 'key-usage-title');
+        titleBox.append(node('h3', '', '用量'), node('p', '', '当前 API Key · 用量统计'));
+        const periods = node('div', 'key-usage-periods');
+        periods.setAttribute('role', 'group');
+        periods.setAttribute('aria-label', `${label} 用量统计范围`);
+        let period = keyUsagePeriod[item.key] || 'all';
+        const metrics = {};
+        const makeMetric = (field, title) => {
+            const metric = node('div', 'key-usage-metric');
+            metric.append(node('span', 'key-usage-metric-label', title));
+            const value = node('strong', 'key-usage-metric-value', '—');
+            const hint = node('small', 'key-usage-metric-hint', '');
+            metric.append(value, hint);
+            metrics[field] = {value, hint};
+            return metric;
+        };
+        const summary = node('div', 'key-usage-summary');
+        summary.append(makeMetric('tokens', 'Token 用量'), makeMetric('useage', '消费金额'), makeMetric('calls', '调用次数'));
+        const details = node('details', 'key-usage-details');
+        if (keyUsageOpen[item.key]) details.open = true;
+        details.addEventListener('toggle', () => { keyUsageOpen[item.key] = details.open; });
+        details.append(node('summary', '', '详细用量'));
+        const table = node('table', 'key-usage-table');
+        const thead = node('thead');
+        const headRow = node('tr');
+        ['范围', 'Token 用量', '消费金额', '调用次数'].forEach(text => {
+            const th = node('th', '', text);
+            th.scope = 'col';
+            headRow.append(th);
+        });
+        thead.append(headRow);
+        const tbody = node('tbody');
+        [['today', '今日'], ['all', '累计']].forEach(([key, text]) => {
+            const tr = node('tr');
+            const th = node('th', '', text);
+            th.scope = 'row';
+            tr.append(th,
+                node('td', '', tokens(usage[key].tokens)),
+                node('td', '', money(creditsToYuan(usage[key].useage))),
+                node('td', '', tokens(usage[key].calls)));
+            tbody.append(tr);
+        });
+        table.append(thead, tbody);
+        details.append(table);
+        const renderPeriod = () => {
+            const data = usage[period] || usage.all;
+            const tokenText = usageCompactNumber.format(data.tokens);
+            metrics.tokens.value.textContent = tokenText;
+            metrics.tokens.value.title = `${tokens(data.tokens)} Tokens`;
+            metrics.tokens.hint.textContent = period === 'today' ? '今日 Tokens' : '累计 Tokens';
+            const costValue = creditsToYuan(data.useage);
+            const costText = money(costValue, true);
+            metrics.useage.value.textContent = costText;
+            metrics.useage.value.title = money(costValue);
+            metrics.useage.value.style.fontSize = costText.length > 11 ? '17px' : costText.length > 8 ? '21px' : '';
+            metrics.useage.hint.textContent = period === 'today' ? '今日消费 · 元' : '累计消费 · 元';
+            metrics.calls.value.textContent = tokens(data.calls);
+            metrics.calls.value.title = `${tokens(data.calls)} 次调用`;
+            metrics.calls.hint.textContent = period === 'today' ? '今日调用' : '累计调用';
+            periods.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.keyUsagePeriod === period)));
+        };
+        [['all', '累计'], ['today', '今日']].forEach(([value, text]) => {
+            const button = node('button', '', text);
+            button.type = 'button';
+            button.dataset.keyUsagePeriod = value;
+            button.addEventListener('click', () => {
+                period = value;
+                keyUsagePeriod[item.key] = value;
+                renderPeriod();
+            });
+            periods.append(button);
+        });
+        renderPeriod();
+        head.append(titleBox, periods);
+        panel.append(head, summary, details);
+        return panel;
     }
     function accountAmounts() {
         const used = finiteNumber(state.account?.token_used);

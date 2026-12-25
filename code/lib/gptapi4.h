@@ -47,7 +47,8 @@ struct reslog{
     int stable;//0不知道 1正常 2~999用户请求有问题 >=1000上游炸了
     char info[12];
     int costcache,costmakecache,costmakecache_1h;
-    char other0[128-12-12];
+    char keytail[5];//apikey最后4字节+'\0'
+    char other0[128-12-12-5];
     char isauto;
     unsigned char finish_reason;
     char other2;//保留

@@ -110,6 +110,7 @@ static json_mut admin_log_json(json_doc& doc,const admin_log_cursor& cursor){
     item.insert_nocpy("total",(log.end-log.start)/1000000000.0);
     item.insert_nocpy("isswitch",log.isswitch==1);
     item.insert_nocpy("useage",log.useage);
+    if(log.keytail[0])item.insert("apikey",log.keytail);
     item.insert_nocpy("cost",log.cost);
     item.insert_nocpy("time",log.time);
     item.insert_nocpy("time_first_ns",log.start);

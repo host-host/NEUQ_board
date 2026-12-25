@@ -76,6 +76,31 @@ void create_apikey(user_* p,const char* name,char key[31]){
 	memcpy(ap->userid,p->userid,8);
 	if(name)memcpy(ap->name,name,min(strlen(name),sizeof(ap->name)-1));
 }
+static long long apikey_useage_day(long long time){
+	return (time+8*3600)/86400;//北京时间自然日
+}
+void apikey_adduseage(const char* key,long long tokens,long long useage){
+	if(!apikey_db||!key||strlen(key)!=30)return;
+	apikey_info* ap=(apikey_info*)ndb2_got(apikey_db,key,0);
+	if(!ap)return;
+	if(ndb2_gotmaxlen(ap)<(ll)sizeof(apikey_info)){
+		ap=(apikey_info*)ndb2_got(apikey_db,key,sizeof(apikey_info));
+		if(!ap)return;
+	}
+	long long now=time(0);
+	if(apikey_useage_day(ap->time)!=apikey_useage_day(now)){
+		ap->token_today=0;
+		ap->useage_today=0;
+		ap->calls_today=0;
+	}
+	ADD(&ap->token_all,tokens);
+	ADD(&ap->useage_all,useage);
+	ADD(&ap->token_today,tokens);
+	ADD(&ap->useage_today,useage);
+	ADD(&ap->calls_all,1);
+	ADD(&ap->calls_today,1);
+	ap->time=now;
+}
 void login(http_para* ssl){
 	char* name=ssl->get+ssl->n,*pwd=name+strlen(name)+1;
     char c[24]={0};

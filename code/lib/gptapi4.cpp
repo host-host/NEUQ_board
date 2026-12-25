@@ -157,6 +157,7 @@ void gpt4_asklog(http_para* a) {
         item.insert("useage",logs->a[i].useage);
         item.insert("time",logs->a[i].time);
         item.insert("isauto",logs->a[i].isauto);
+        if(logs->a[i].keytail[0])item.insert("apikey",logs->a[i].keytail);
         const char* info=logs->a[i].info[0]?(const char*)ndb2_got(loginfo_db,logs->a[i].info,0):0;
         if(info&&*info)item.insert("info",info);
         items.push_back_nocpy(item);
