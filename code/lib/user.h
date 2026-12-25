@@ -23,6 +23,7 @@ typedef struct {
 	long long token_today,useage_today;
 	long long calls_all,calls_today;
 	long long time;//最后一次更新用量时间戳
+	long long limit;
 }apikey_info;
 extern ndb2 apikey_db;
 void user_init();

@@ -6,9 +6,9 @@
     <meta name="color-scheme" content="light">
     <title>概览 · NEUQ Console</title>
     <link rel="icon" href="/favicon.ico">
-    <link rel="stylesheet" href="style.css?v=1225v1">
+    <link rel="stylesheet" href="style.css?v=1225v2">
     <script src="/auth.js?v=0918v1" defer></script>
-    <script src="app.js?v=1225v1" defer></script>
+    <script src="app.js?v=1225v3" defer></script>
 </head>
 <body>
     <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -196,6 +196,23 @@
     </div>
     <dialog id="noticeDialog" aria-labelledby="noticeDialogTitle"><div class="dialog-heading"><div><p class="eyebrow">ANNOUNCEMENTS</p><h2 id="noticeDialogTitle">全部公告</h2></div><button class="icon-button" type="button" data-close-dialog aria-label="关闭公告"><svg class="icon"><use href="#i-close"/></svg></button></div><p class="notice-warning">内部供应网页，禁止对外宣传本站</p><ul id="allNoticeList" class="notice-list"></ul><p id="noticeDialogEmpty" class="state-message compact" hidden>暂无公告。</p><div class="dialog-actions"><button class="button button-primary" type="button" data-close-dialog>我知道了</button></div></dialog>
     <dialog id="deleteDialog" class="small-dialog" aria-labelledby="deleteTitle" aria-describedby="deleteDescription"><div class="dialog-heading"><h2 id="deleteTitle">删除密钥</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div><p id="deleteDescription">这把密钥将立即删除并失效，请确认没有应用正在使用它。</p><p id="deleteError" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button class="button button-white" type="button" data-close-dialog autofocus>取消</button><button id="confirmDelete" class="button button-danger" type="button">确认删除</button></div></dialog>
+    <dialog id="keyLimitDialog" class="small-dialog" aria-labelledby="keyLimitTitle">
+        <div class="dialog-heading"><h2 id="keyLimitTitle">设置累计消费限额</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div>
+        <p id="keyLimitUsage"></p>
+        <form id="keyLimitForm">
+            <div class="field">
+                <label for="keyLimitAmount">累计限额（元）</label>
+                <div class="input-group"><input id="keyLimitAmount" type="number" inputmode="decimal" min="0.01" max="300000000" step="0.01" placeholder="例如 50.00" aria-describedby="keyLimitHint" required autofocus></div>
+            </div>
+            <p id="keyLimitHint">限额包含历史消费，不按日重置。达到限额后将拒绝新请求，已开始的请求仍会结算，实际消费可能超出限额。</p>
+            <p id="keyLimitError" class="error-text" role="alert" hidden></p>
+            <div class="dialog-actions">
+                <button id="removeKeyLimit" class="text-link" type="button">解除限额</button>
+                <button class="button button-white" type="button" data-close-dialog>取消</button>
+                <button id="saveKeyLimit" class="button button-primary" type="submit">保存</button>
+            </div>
+        </form>
+    </dialog>
     <div id="tokenTooltip" class="token-tooltip" role="tooltip" hidden><dl id="tokenDetailList" class="token-detail-list"></dl></div>
     <div id="modelLogTooltip" class="model-log-tooltip" role="tooltip" hidden></div>
     <div id="providerOptions" class="provider-options" role="listbox" aria-label="Provider" hidden></div>

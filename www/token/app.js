@@ -5,7 +5,7 @@
     const pages = {
         overview: ['概览', 'OVERVIEW', '用量、余额与最新动态，一目了然。'],
         wallet: ['钱包', 'WALLET', '查看余额、兑换卡密，随时为账户补充额度。'],
-        credentials: ['API Key', 'API KEY', '可创建多个 API Key，每个 Key 独立选择渠道。'],
+        credentials: ['API Key', 'API KEY', '每个 API Key 可独立选择渠道、设置消费限额。'],
         models: ['模型广场', 'MODELS', '浏览模型价格与服务表现，选择合适的 Provider。'],
         history: ['历史记录', 'REQUEST HISTORY', '回顾每一次 API 调用，了解用量与响应表现。']
     };
@@ -33,6 +33,7 @@
                 key,
                 name: typeof info.name === 'string' ? info.name : '',
                 providers,
+                limit: numeric(info.limit),
                 usage: {
                     all: {tokens: numeric(info.token_all), useage: numeric(info.useage_all), calls: numeric(info.calls_all)},
                     today: {tokens: numeric(info.token_today), useage: numeric(info.useage_today), calls: numeric(info.calls_today)}
@@ -508,8 +509,69 @@
         });
         renderPeriod();
         head.append(titleBox, periods);
-        panel.append(head, summary, details);
+        panel.append(head, summary, createKeyLimit(item, label), details);
         return panel;
+    }
+    function createKeyLimit(item, label) {
+        const panel = node('div', 'key-limit');
+        const row = node('div', 'key-limit-row');
+        const limit = item.limit;
+        const spent = numeric(item.usage?.all.useage);
+        const reached = limit > 0 && spent >= limit;
+        const status = node('span', reached ? 'error-text' : '', '累计消费限额：不限额');
+        const edit = node('button', 'text-link key-action', limit ? '调整限额' : '设置限额');
+        edit.type = 'button';
+        edit.setAttribute('aria-haspopup', 'dialog');
+        edit.addEventListener('click', () => openKeyLimit(item, label, spent));
+        row.append(status, edit);
+        panel.append(row);
+        if (limit) {
+            status.textContent = `累计消费限额：${money(creditsToYuan(limit), true)} · ${reached ? '已达限额' : '剩余 ' + money(creditsToYuan(limit - spent), true)}`;
+            const track = node('div', reached ? 'quota-track exhausted' : 'quota-track');
+            const fill = node('div');
+            fill.style.width = `${Math.min(100, spent / limit * 100)}%`;
+            track.append(fill);
+            panel.append(track);
+        }
+        return panel;
+    }
+    function openKeyLimit(item, label, spent) {
+        const dialog = $('keyLimitDialog');
+        const amount = $('keyLimitAmount');
+        const error = $('keyLimitError');
+        $('keyLimitUsage').textContent = `${label}（尾号 ${item.key.slice(-4)}）已累计消费 ${money(creditsToYuan(spent))}`;
+        amount.value = item.limit ? creditsToYuan(item.limit).toFixed(2) : '';
+        $('removeKeyLimit').hidden = !item.limit;
+        error.hidden = true;
+        const save = async limit => {
+            if (state.saving || state.accountStatus !== 'ready') return;
+            error.hidden = true;
+            setSaving(true);
+            try {
+                const data = normalizeAccountData(await api('/api/gpt5_apikey', {limit_key: item.key, limit}));
+                if (!validAccountData(data) || data.key?.[item.key]?.limit !== limit)
+                    throw new Error('限额未保存，请刷新后重试。');
+                if (state.accountStatus !== 'ready') return;
+                state.account = data;
+                dialog.close();
+                renderAccount();
+                toast(limit ? '消费限额已保存' : '消费限额已解除');
+            } catch (err) {
+                if (err.auth) { dialog.close(); expireSession(); }
+                if (!dialog.open) return toast(err.message, true);
+                error.textContent = err.message;
+                error.hidden = false;
+            } finally {
+                setSaving(false);
+            }
+        };
+        $('keyLimitForm').onsubmit = event => {
+            event.preventDefault();
+            const cents = Math.round(amount.valueAsNumber * 100);
+            save(Math.ceil(cents * 1000000 / (100 * CNY_PER_MILLION_CREDITS)));
+        };
+        $('removeKeyLimit').onclick = () => save(0);
+        dialog.showModal();
     }
     function accountAmounts() {
         const used = finiteNumber(state.account?.token_used);
@@ -1409,6 +1471,7 @@
         $('logoutButton').disabled = value;
         updateKeyButtons();
         $('confirmDelete').disabled = value;
+        $('saveKeyLimit').disabled = $('removeKeyLimit').disabled = value;
         if (value) hideProviderOptions();
         document.querySelectorAll('.provider-select').forEach(select => {
             select.disabled = value || !select.options.length;

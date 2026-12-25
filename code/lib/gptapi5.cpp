@@ -187,19 +187,26 @@ void gpt5_apikey(http_para* a) {
         }
         ans.insert("delete_key",dk);
     }
-    if(((json_const)request).has("key")&&((json_const)request).has("name")){
+    if(((json_const)request).has("key")&&request["name"].IsString()){
         const char* rk=request["key"].valuestring();
         const char* name=request["name"].valuestring();
         if(strlen(name)>=256)return my_http_error(a,"name too long.");
         apikey_info* tp=(apikey_info*)ndb2_got(apikey_db,rk,0);
         if(!tp||ndb2_gotmaxlen(tp)<8||memcmp(tp->userid,p->userid,8))return my_http_error(a,"Invalid API key.");
-        if(ndb2_gotmaxlen(tp)<(ll)sizeof(apikey_info)){
-            tp=(apikey_info*)ndb2_got(apikey_db,rk,sizeof(apikey_info));
-            if(!tp)return my_http_error(a,"Invalid API key.");
-            memset((char*)tp+8,0,sizeof(apikey_info)-8);
-        }
+        if(ndb2_gotmaxlen(tp)<(ll)sizeof(apikey_info))tp=(apikey_info*)ndb2_got(apikey_db,rk,sizeof(apikey_info));
+        if(!tp)return my_http_error(a,"db error.");
         memset(tp->name,0,sizeof(tp->name));
         memcpy(tp->name,name,strlen(name));
+    }
+    if(((json_const)request).has("limit")){
+        const char* rk=request["limit_key"].valuestring();
+        long long limit=request["limit"].valueint();
+        if(limit<0||limit>1000000000000000LL)return my_http_error(a,"limit error.");
+        apikey_info* tp=(apikey_info*)ndb2_got(apikey_db,rk,0);
+        if(!tp||ndb2_gotmaxlen(tp)<8||memcmp(tp->userid,p->userid,8))return my_http_error(a,"Invalid API key.");
+        if(ndb2_gotmaxlen(tp)<(ll)sizeof(apikey_info))tp=(apikey_info*)ndb2_got(apikey_db,rk,sizeof(apikey_info));
+        if(!tp)return my_http_error(a,"db error.");
+        tp->limit=limit;
     }
     ans.insert("token_limit",p->token_limit);
     ans.insert("token_used",p->token_used);
@@ -216,6 +223,7 @@ void gpt5_apikey(http_para* a) {
         ua.insert("name",v->name);
         ua.insert_nocpy("token_all",v->token_all);
         ua.insert_nocpy("useage_all",v->useage_all);
+        ua.insert_nocpy("limit",v->limit);
         ua.insert_nocpy("calls_all",v->calls_all);
         ua.insert_nocpy("token_today",is_today?v->token_today:0);
         ua.insert_nocpy("useage_today",is_today?v->useage_today:0);
@@ -637,6 +645,10 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         gpt6_work3(request);
         return;
     }
+    const apikey_info* info=(const apikey_info*)ndb2_got(apikey_db,key.c_str(),0);
+    if(!info)return ERROR(H403,"Invalid API key.");
+    if(ndb2_gotmaxlen(info)>=(ll)sizeof(apikey_info))
+        if(info->limit>0&&info->useage_all>=info->limit)return ERROR(H403,"该 API Key 已达到累计消费限额。");
     core_struct c(a,format,array_name,user);
     if(key.size()>=4)memcpy(c.keytail,key.data()+key.size()-4,4);
     json_const providers=c.providers;
