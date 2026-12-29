@@ -6,15 +6,16 @@
     <meta name="color-scheme" content="light">
     <title>概览 · NEUQ Console</title>
     <link rel="icon" href="/favicon.ico">
-    <link rel="stylesheet" href="style.css?v=1225v4">
+    <link rel="stylesheet" href="style.css?v=1229v4">
     <script src="/auth.js?v=0918v1" defer></script>
-    <script src="app.js?v=1225v5" defer></script>
+    <script src="app.js?v=1229v2" defer></script>
 </head>
 <body>
     <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
         <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="9" r="5"/><path d="m12 12 9 9m-3-3 3-3m-6 0 3-3"/></symbol>
         <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7m2-5v6l4 2"/></symbol>
+        <symbol id="i-invoice" viewBox="0 0 24 24"><path d="M4 3h16v18l-4-2-4 2-4-2-4 2ZM8 8h8m-8 5h5"/></symbol>
         <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
         <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5A8.5 8.5 0 0 1 10.5 3h2a8.5 8.5 0 0 1 8.5 8.5Z"/><path d="M7 9h9M7 14h5"/></symbol>
         <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7a9 9 0 1 0 1 9M20 2v6h-6"/></symbol>
@@ -43,6 +44,7 @@
             <a href="#credentials" data-page="credentials" class="nav-link"><svg class="icon"><use href="#i-key"/></svg><span>API Key</span><span class="nav-dot"></span></a>
             <template id="modelNavTemplate"><a data-page="models" class="nav-link"><svg class="icon"><use href="#i-stack"/></svg><span class="model-nav-label"></span><span class="nav-dot"></span></a></template>
             <a href="#history" data-page="history" class="nav-link"><svg class="icon"><use href="#i-history"/></svg><span>历史记录</span><span class="nav-dot"></span></a>
+            <a href="#invoice" data-page="invoice" class="nav-link"><svg class="icon"><use href="#i-invoice"/></svg><span>发票管理</span><span class="nav-dot"></span></a>
         </nav>
         <div class="sidebar-bottom">
             <a class="return-chat" href="/gpt"><svg class="icon"><use href="#i-chat"/></svg><span>返回对话</span><svg class="icon small"><use href="#i-arrow"/></svg></a>
@@ -191,11 +193,67 @@
                     <div id="logLoadState" class="state-message log-load-state" role="status" hidden></div>
                 </section>
             </section>
+            <section id="invoicePage" class="page-section panel" aria-label="发票管理" hidden>
+                <div class="provider-tabs" role="group" aria-label="发票管理视图">
+                    <button type="button" class="active" aria-pressed="true" aria-controls="invoiceForm">申请开票</button>
+                    <button id="invoiceRecordsTab" type="button" aria-pressed="false" aria-controls="invoiceRecords">开票记录</button>
+                </div>
+                <div id="invoiceState" class="state-message compact" role="status" hidden></div>
+                <form id="invoiceForm" autocomplete="off">
+                    <div class="invoice-balance">
+                        <span class="quick-icon accent-soft"><svg class="icon" aria-hidden="true"><use href="#i-invoice"/></svg></span>
+                        <div>可开票金额<strong id="invoiceAvailable">—</strong><small class="muted">累计充值金额减去已申请金额（含开票中）</small></div>
+                    </div>
+                    <div class="field">
+                        <label for="invoiceAmount">开票金额（元）</label>
+                        <div class="input-group">
+                            <input id="invoiceAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="请输入开票金额" required>
+                            <button id="invoiceAll" type="button" class="text-link" disabled>全部开票</button>
+                        </div>
+                    </div>
+                    <fieldset class="invoice-types">
+                        <legend>抬头类型</legend>
+                        <label><input type="radio" name="invoiceType" value="company" checked>企业 / 单位</label>
+                        <label><input type="radio" name="invoiceType" value="personal" id="invoicePersonal">个人</label>
+                    </fieldset>
+                    <div class="field">
+                        <label for="invoiceTitle">发票抬头</label>
+                        <div class="input-group"><input id="invoiceTitle" type="text" maxlength="100" placeholder="请输入单位全称" required></div>
+                    </div>
+                    <div class="field" id="invoiceTaxField">
+                        <label for="invoiceTaxId">纳税人识别号</label>
+                        <div class="input-group"><input id="invoiceTaxId" type="text" maxlength="32" pattern="[0-9A-Za-z]{8,32}" title="请输入 8 至 32 位字母或数字" placeholder="请输入纳税人识别号" required></div>
+                    </div>
+                    <div class="field">
+                        <label for="invoiceEmail">接收邮箱</label>
+                        <div class="input-group"><input id="invoiceEmail" type="email" maxlength="254" placeholder="请输入接收电子发票的邮箱" required></div>
+                    </div>
+                    <div class="invoice-actions">
+                        <label><input id="invoiceRefundConfirmed" type="checkbox" name="invoiceRefundConfirmed" required>我已知悉并确认：已开具发票的金额不予退款。</label>
+                        <button type="reset" class="button button-white">重置</button>
+                        <button id="invoiceSubmit" type="submit" class="button button-primary" disabled>提交开票申请</button>
+                    </div>
+                </form>
+                <div id="invoiceRecords" hidden>
+                    <div id="invoiceEmpty" class="state-message" hidden>暂无开票记录</div>
+                    <div id="invoiceTable" class="table-scroll" tabindex="0" role="region" aria-label="开票记录，可横向滚动" hidden>
+                        <table><thead><tr><th>申请时间</th><th>发票抬头</th><th>开票金额</th><th>接收邮箱</th><th>状态</th><th>操作</th></tr></thead><tbody id="invoiceRows"></tbody></table>
+                    </div>
+                </div>
+            </section>
             <footer class="main-footer"><span>NEUQ Board <span class="footer-divider">/</span> Console</span><span id="updatedAt">欢迎使用控制台</span></footer>
         </main>
     </div>
     <dialog id="noticeDialog" aria-labelledby="noticeDialogTitle"><div class="dialog-heading"><div><p class="eyebrow">ANNOUNCEMENTS</p><h2 id="noticeDialogTitle">全部公告</h2></div><button class="icon-button" type="button" data-close-dialog aria-label="关闭公告"><svg class="icon"><use href="#i-close"/></svg></button></div><p class="notice-warning">内部供应网页，禁止对外宣传本站</p><ul id="allNoticeList" class="notice-list"></ul><p id="noticeDialogEmpty" class="state-message compact" hidden>暂无公告。</p><div class="dialog-actions"><button class="button button-primary" type="button" data-close-dialog>我知道了</button></div></dialog>
     <dialog id="deleteDialog" class="small-dialog" aria-labelledby="deleteTitle" aria-describedby="deleteDescription"><div class="dialog-heading"><h2 id="deleteTitle">删除密钥</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div><p id="deleteDescription">这把密钥将立即删除并失效，请确认没有应用正在使用它。</p><p id="deleteError" class="error-text" role="alert" hidden></p><div class="dialog-actions"><button class="button button-white" type="button" data-close-dialog autofocus>取消</button><button id="confirmDelete" class="button button-danger" type="button">确认删除</button></div></dialog>
+    <dialog id="invoiceDialog" class="small-dialog" aria-labelledby="invoiceDialogTitle">
+        <div class="dialog-heading"><h2 id="invoiceDialogTitle">确认开票信息</h2></div>
+        <p id="invoiceSummary"></p>
+        <div class="dialog-actions">
+            <button class="button button-white" type="button" data-close-dialog autofocus>返回修改</button>
+            <button id="invoiceConfirm" class="button button-primary" type="button">确认提交</button>
+        </div>
+    </dialog>
     <dialog id="keyLimitDialog" class="small-dialog" aria-labelledby="keyLimitTitle">
         <div class="dialog-heading"><h2 id="keyLimitTitle">设置累计消费限额</h2><button class="icon-button" type="button" data-close-dialog aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div>
         <p id="keyLimitUsage"></p>

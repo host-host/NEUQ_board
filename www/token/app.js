@@ -7,7 +7,8 @@
         wallet: ['钱包', 'WALLET', '查看余额、兑换卡密，随时为账户补充额度。'],
         credentials: ['API Key', 'API KEY', '每个 API Key 可独立选择渠道、设置消费限额。'],
         models: ['模型广场', 'MODELS', '浏览模型价格与服务表现，选择合适的 Provider。'],
-        history: ['历史记录', 'REQUEST HISTORY', '回顾每一次 API 调用，了解用量与响应表现。']
+        history: ['历史记录', 'REQUEST HISTORY', '回顾每一次 API 调用，了解用量与响应表现。'],
+        invoice: ['发票管理', 'INVOICES', '申请电子发票，查看开票记录。']
     };
     const state = {
         page: '', modelIndex: 0, account: null, models: null, accountStatus: 'loading', modelStatus: 'loading',
@@ -44,6 +45,7 @@
     const keyUsagePeriod = {};
     const keyUsageOpen = {};
     const wallet = {submitting: false};
+    const invoice = {available: 0, request: 0, prefilled: false, submitting: false};
     const CARD_CODE_PATTERN = /^[A-Za-z0-9]{40}$/;
     const usageColors = ['#f97316', '#5b8def', '#36a58b', '#a78bda', '#e7b34f', '#dc8194', '#56b5ce', '#8c94a4'];
     const usageCompactNumber = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 2});
@@ -229,6 +231,12 @@
         $('logTable').hidden = true;
         $('exportLogs').disabled = true;
         $('recordSummary').textContent = '登录后查看 API 调用记录';
+        invoice.request++;
+        invoice.prefilled = false;
+        if ($('invoiceDialog').open) $('invoiceDialog').close();
+        $('invoiceForm').reset();
+        clearInvoices();
+        showMessage('invoiceState', '登录后可申请开票和查看开票记录。', {login: true});
         hideTokenDetail();
         $('tokenDetailList').replaceChildren();
         setGuest();
@@ -689,6 +697,133 @@
         }
     }
     function usageDay() { return Math.floor((Date.now() / 1000 + 8 * 3600) / 86400); }
+    function updateInvoiceButtons() {
+        $('invoiceAll').disabled = invoice.available <= 0 || invoice.submitting;
+        $('invoiceSubmit').disabled = $('invoiceAll').disabled || !$('invoiceRefundConfirmed').checked;
+    }
+    function clearInvoices() {
+        invoice.available = 0;
+        $('invoiceAvailable').textContent = '—';
+        $('invoiceRows').replaceChildren();
+        $('invoiceTable').hidden = $('invoiceEmpty').hidden = true;
+        updateInvoiceButtons();
+    }
+    async function downloadInvoice(id, button) {
+        button.disabled = true;
+        try {
+            const response = await fetch(`/api/invoice_download/${encodeURIComponent(id)}`, {cache: 'no-store'});
+            if (response.status === 401) return expireSession();
+            if (!response.ok) throw new Error('发票文件暂不可用，请联系管理员。');
+            const link = node('a');
+            link.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || `invoice-${id}`;
+            link.href = URL.createObjectURL(await response.blob());
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        } catch (error) {
+            toast(error.message || '发票下载失败，请重试。', true);
+        } finally {
+            button.disabled = false;
+        }
+    }
+    function renderInvoices({available_cents: available, records}) {
+        if (!Number.isSafeInteger(available) || available < 0 || !Array.isArray(records)) throw new Error('开票数据异常，请刷新重试。');
+        const rows = document.createDocumentFragment();
+        for (const record of records) {
+            const row = node('tr');
+            for (const text of [record.created_at, record.title, `¥${record.amount_yuan}`, record.email, record.issued ? '已开票' : '开票中']) {
+                row.append(node('td', '', text));
+            }
+            const action = node('td');
+            if (record.issued) {
+                const button = node('button', 'text-link', '下载发票');
+                button.type = 'button';
+                button.addEventListener('click', () => downloadInvoice(record.id, button));
+                action.append(button);
+            } else action.textContent = '—';
+            row.append(action);
+            rows.append(row);
+        }
+        $('invoiceRows').replaceChildren(rows);
+        $('invoiceTable').hidden = !records.length;
+        $('invoiceEmpty').hidden = !!records.length;
+        invoice.available = available;
+        $('invoiceAvailable').textContent = money(available / 100, true);
+        $('invoiceAmount').max = (available / 100).toFixed(2);
+        if (!invoice.prefilled && records.length && !$('invoiceTitle').value && !$('invoiceEmail').value && !$('invoiceTaxId').value) {
+            const last = records[0];
+            $('invoicePersonal').checked = last.type === '个人';
+            setInvoiceType($('invoicePersonal').checked);
+            $('invoiceTitle').value = last.title;
+            $('invoiceTaxId').value = last.tax_id;
+            $('invoiceEmail').value = last.email;
+        }
+        invoice.prefilled = true;
+        $('invoiceState').hidden = true;
+        updateInvoiceButtons();
+        updated();
+    }
+    async function loadInvoices() {
+        if (invoice.submitting) return;
+        const request = ++invoice.request;
+        clearInvoices();
+        showMessage('invoiceState', '正在加载开票信息…', {loading: true});
+        await busy(async () => {
+            try {
+                const data = await api('/api/invoices', undefined, 'GET');
+                if (request === invoice.request) renderInvoices(data);
+            } catch (error) {
+                if (request !== invoice.request) return;
+                if (error.auth) return expireSession();
+                showMessage('invoiceState', error.message, {error: true, retry: loadInvoices});
+            }
+        });
+    }
+    function reviewInvoice(event) {
+        event.preventDefault();
+        if (invoice.submitting || $('invoiceSubmit').disabled) return;
+        const personal = $('invoicePersonal').checked;
+        const details = {
+            amount_cents: Math.round($('invoiceAmount').valueAsNumber * 100), available_cents: invoice.available,
+            type: personal ? '个人' : '企业 / 单位', title: $('invoiceTitle').value.trim(),
+            tax_id: personal ? '' : $('invoiceTaxId').value.trim(), email: $('invoiceEmail').value.trim(),
+            refund_confirmed: $('invoiceRefundConfirmed').checked
+        };
+        if (!details.title) return toast('请填写发票抬头。', true);
+        const lines = [`开票金额：${money(details.amount_cents / 100, true)}`, `抬头类型：${details.type}`, `发票抬头：${details.title}`];
+        if (!personal) lines.push(`纳税人识别号：${details.tax_id}`);
+        lines.push(`接收邮箱：${details.email}`);
+        $('invoiceSummary').textContent = lines.join('\n');
+        $('invoiceConfirm').onclick = () => submitInvoice(details);
+        $('invoiceDialog').showModal();
+    }
+    async function submitInvoice(details) {
+        if (invoice.submitting || state.saving) return;
+        invoice.submitting = true;
+        setSaving(true);
+        $('invoiceDialog').close();
+        $('invoiceForm').inert = true;
+        updateInvoiceButtons();
+        showMessage('invoiceState', '正在提交开票申请…', {loading: true});
+        let submitted = false;
+        try {
+            const result = await api('/api/invoices', details);
+            if (result.ok !== true) throw new Error('请核对开票记录，确认申请是否已提交。');
+            submitted = true;
+            $('invoiceAmount').value = '';
+            $('invoiceRefundConfirmed').checked = false;
+            toast('已提交开票申请');
+        } catch (error) {
+            if (error.auth) return expireSession();
+            toast(error.message, true);
+        } finally {
+            invoice.submitting = false;
+            $('invoiceForm').inert = false;
+            setSaving(false);
+        }
+        if (submitted) $('invoiceRecordsTab').click();
+        else loadInvoices();
+    }
+
     async function loadOverviewUsage() {
         if (state.page !== 'overview' || state.accountStatus !== 'ready') return renderOverviewUsage();
         if (overviewUsage.status === 'loading') return;
@@ -1992,6 +2127,8 @@
             }
         });
         if (page === 'wallet') renderWallet();
+        if (page === 'invoice' && changed) loadInvoices();
+        if (page !== 'invoice' && $('invoiceDialog').open) $('invoiceDialog').close();
         if (page === 'history' && !state.logLoaded && !state.logLoading) loadLogs();
         if (page === 'models' && changed) renderProviders();
         if (page === 'overview' && changed) loadOverviewUsage();
@@ -2000,6 +2137,7 @@
     async function refresh() {
         if (state.pending || state.saving) return;
         if (state.page === 'history') return loadLogs();
+        if (state.page === 'invoice') return loadInvoices();
         document.querySelectorAll('.provider-status').forEach(element => {
             element.classList.remove('error-text');
             element.textContent = '切换 Provider 后，下次调用生效。';
@@ -2009,6 +2147,31 @@
 
     $('refreshButton').addEventListener('click', refresh);
     $('redeemForm').addEventListener('submit', submitRedeem);
+    const invoiceTabs = document.querySelectorAll('#invoicePage [aria-controls]');
+    invoiceTabs.forEach(button => button.addEventListener('click', () => {
+        invoiceTabs.forEach(tab => {
+            const active = tab === button;
+            tab.classList.toggle('active', active);
+            tab.setAttribute('aria-pressed', String(active));
+            $(tab.getAttribute('aria-controls')).hidden = !active;
+        });
+        if (button === $('invoiceRecordsTab')) loadInvoices();
+    }));
+    function setInvoiceType(personal) {
+        $('invoiceTaxField').hidden = personal;
+        $('invoiceTaxId').disabled = personal;
+        $('invoiceTitle').placeholder = personal ? '请输入个人姓名' : '请输入单位全称';
+    }
+    $('invoiceAll').addEventListener('click', () => { $('invoiceAmount').value = (invoice.available / 100).toFixed(2); });
+    $('invoiceRefundConfirmed').addEventListener('change', updateInvoiceButtons);
+    $('invoiceForm').addEventListener('change', event => {
+        if (event.target.name === 'invoiceType') setInvoiceType($('invoicePersonal').checked);
+    });
+    $('invoiceForm').addEventListener('reset', () => {
+        setInvoiceType(false);
+        $('invoiceSubmit').disabled = true;
+    });
+    $('invoiceForm').addEventListener('submit', reviewInvoice);
     document.querySelectorAll('[data-usage-period]').forEach(button => button.addEventListener('click', () => {
         overviewUsage.period = button.dataset.usagePeriod;
         renderOverviewUsage();
