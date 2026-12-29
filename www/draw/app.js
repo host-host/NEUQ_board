@@ -57,7 +57,6 @@
     let stabilityRequestId = 0;
     const STABILITY_BUCKETS = 3 * 24 * 4;
     const STABILITY_BUCKET_MS = 15 * 60 * 1000;
-    const CNY_PER_MILLION_CREDITS = 0.3;
     const priceSummaryFormat = new Intl.NumberFormat('zh-CN', {maximumSignificantDigits: 3});
     const priceDetailFormat = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 7});
 
@@ -158,8 +157,7 @@
             const amount = price.input * factor;
             if (!Number.isFinite(price.input) || !Number.isFinite(amount) || amount < 0) return '价格未配置';
             if (price.format === 'token') return `${format(amount)}/M tokens`;
-            const charge = Math.ceil(amount / CNY_PER_MILLION_CREDITS * 1000000);
-            return `${format(charge / 1000000 * CNY_PER_MILLION_CREDITS)}/次`;
+            return `${format(Math.ceil(amount * 1e7) / 1e7)}/次`;
         }
         if (!['normal', 'deepseek', 'lengthdouble'].includes(price.format)) return '价格未配置';
         const input = price.input * factor, output = price.output * factor;

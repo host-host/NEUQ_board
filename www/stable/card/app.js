@@ -2,8 +2,8 @@
     'use strict';
 
     const $ = id => document.getElementById(id);
-    const CNY_PER_MILLION_CREDITS = 0.3;
-    const MAX_CARD_VALUE = 1e15;
+    const CREDITS_PER_YUAN = 1e7;
+    const MAX_CARD_VALUE = 3e15;
     const quotaFormat = new Intl.NumberFormat('zh-CN');
     const moneyFormat = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const state = {user: null, ready: false, submitting: false, cards: [], value: 0};
@@ -18,7 +18,7 @@
     }
 
     function yuan(credits) {
-        return `¥${moneyFormat.format(Number(credits) / 1000000 * CNY_PER_MILLION_CREDITS)}`;
+        return `¥${moneyFormat.format(Number(credits) / CREDITS_PER_YUAN)}`;
     }
 
     function selectedUnit() {
@@ -28,14 +28,14 @@
     function cardValueFromInput() {
         const raw = Number($('cardValue').value);
         if (!Number.isFinite(raw) || raw <= 0) return NaN;
-        return selectedUnit() === 'direct' ? Math.trunc(raw) : Math.trunc(raw / CNY_PER_MILLION_CREDITS * 1000000);
+        return selectedUnit() === 'direct' ? Math.trunc(raw) : Math.trunc(raw * CREDITS_PER_YUAN);
     }
 
     function updatePreview() {
         const direct = selectedUnit() === 'direct';
         $('valueLabel').textContent = direct ? '单张额度' : '单张金额（元）';
-        $('cardValue').placeholder = direct ? '10000000' : '3';
-        $('previewFormula').textContent = direct ? '输入值将直接作为卡密面额' : '每 0.3 元换算为 1,000,000 额度';
+        $('cardValue').placeholder = direct ? '30000000' : '3';
+        $('previewFormula').textContent = direct ? '输入值将直接作为卡密面额' : '每 1 元换算为 10,000,000 额度';
         const value = cardValueFromInput();
         $('previewValue').textContent = Number.isFinite(value) ? `${quotaFormat.format(value)} 额度 · ${yuan(value)}` : '-';
     }

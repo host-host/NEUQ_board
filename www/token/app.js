@@ -47,7 +47,7 @@
     const CARD_CODE_PATTERN = /^[A-Za-z0-9]{40}$/;
     const usageColors = ['#f97316', '#5b8def', '#36a58b', '#a78bda', '#e7b34f', '#dc8194', '#56b5ce', '#8c94a4'];
     const usageCompactNumber = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 2});
-    const CNY_PER_MILLION_CREDITS = 0.3;
+    const CREDITS_PER_YUAN = 1e7;
     const moneyFormat = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 7});
     const balanceFormat = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const STABILITY_BUCKETS = 3 * 24 * 4;
@@ -80,7 +80,7 @@
 
     function numeric(value) { return Math.max(0, finiteNumber(value)); }
     function tokens(value) { return numberFormat.format(Math.floor(numeric(value))); }
-    function creditsToYuan(value) { return numeric(value) / 1000000 * CNY_PER_MILLION_CREDITS; }
+    function creditsToYuan(value) { return numeric(value) / CREDITS_PER_YUAN; }
     function money(value, summary = false) {
         const amount = numeric(value);
         if (amount > 0 && amount < 0.0000001) return '<¥0.0000001';
@@ -89,8 +89,7 @@
     }
     function logUnitPrice(log) {
         if (!Number.isFinite(log.multiply)) return NaN;
-        // 历史记录和新记录均保存扣费额度；换算为元/次或元/百万 token。
-        return log.multiply * CNY_PER_MILLION_CREDITS / (isPerRequest(log) ? 1000000 : 1);
+        return isPerRequest(log) ? log.multiply : log.multiply * 1e6;
     }
     function logPrice(log) {
         const itemized = Number(log.type) === 2;
@@ -571,7 +570,7 @@
         $('keyLimitForm').onsubmit = event => {
             event.preventDefault();
             const cents = Math.round(amount.valueAsNumber * 100);
-            save(Math.ceil(cents * 1000000 / (100 * CNY_PER_MILLION_CREDITS)));
+            save(cents * (CREDITS_PER_YUAN / 100));
         };
         $('removeKeyLimit').onclick = () => save(0);
         dialog.showModal();
@@ -993,7 +992,7 @@
         if (price.format === 'per' || price.format === 'token') {
             const amount = numeric(price.input) * multiplier;
             return price.format === 'per'
-                ? `${format(creditsToYuan(Math.ceil(amount / CNY_PER_MILLION_CREDITS * 1000000)))}/次`
+                ? `${format(creditsToYuan(Math.ceil(amount * CREDITS_PER_YUAN)))}/次`
                 : `${format(amount)}/M tokens`;
         }
         const columns = priceColumns(price);

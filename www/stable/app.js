@@ -1,6 +1,6 @@
 const BUCKET_COUNT = 3 * 24 * 4;
 const BUCKET_MS = 15 * 60 * 1000;
-const CNY_PER_MILLION_CREDITS = 0.3;
+const CNY_PER_MILLION_CREDITS = 0.1;
 const PAGE_SIZE = 10;
 const bucketTimeFormat = new Intl.DateTimeFormat('zh-CN', {
     month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'

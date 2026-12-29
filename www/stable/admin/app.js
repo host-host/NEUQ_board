@@ -25,7 +25,7 @@ const grantResult = document.getElementById('grantResult');
 const submitGrantButton = document.getElementById('submitGrantButton');
 const closeGrantDialogButton = document.getElementById('closeGrantDialogButton');
 const cancelGrantButton = document.getElementById('cancelGrantButton');
-const CNY_PER_MILLION_CREDITS = 0.3;
+const CREDITS_PER_YUAN = 1e7;
 let logStart = -1;
 let logLimit = 100;
 let logLoading = false;
@@ -57,7 +57,7 @@ function formatCost(value) {
 function calculateProfit(log) {
     const usage = log.useage;
     if (!isNonnegativeAmount(usage) || !isNonnegativeAmount(log.cost)) return NaN;
-    return usage / 1000000 * CNY_PER_MILLION_CREDITS - log.cost;
+    return usage / CREDITS_PER_YUAN - log.cost;
 }
 
 function formatProfit(profit) {
@@ -323,14 +323,14 @@ function selectedGrantMode() {
 function calculatedGrantAmount() {
     const amount = Number(grantAmountInput.value);
     if (selectedGrantMode() === 'direct') return Math.trunc(amount);
-    return Math.trunc(amount / CNY_PER_MILLION_CREDITS * 1000000);
+    return Math.trunc(amount * CREDITS_PER_YUAN);
 }
 
 function updateGrantPreview() {
     const direct = selectedGrantMode() === 'direct';
     document.getElementById('grantAmountLabel').textContent = direct ? '额度' : '金额';
-    document.getElementById('grantFormula').textContent = direct ? '输入值将直接计入总额度' : '每 0.3 换算为 1,000,000 额度';
-    grantAmountInput.placeholder = direct ? '1000000' : '0.30';
+    document.getElementById('grantFormula').textContent = direct ? '输入值将直接计入总额度' : '每 1 元换算为 10,000,000 额度';
+    grantAmountInput.placeholder = direct ? '3000000' : '0.30';
     const added = calculatedGrantAmount();
     document.getElementById('grantPreviewValue').textContent = grantAmountInput.value ? formatQuota(added) : '-';
 }

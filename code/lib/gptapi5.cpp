@@ -149,7 +149,7 @@ static string provider_pref_hash(const string& apikey,const string& model){
 void gpt5_apikey(http_para* a) {
     user_* p=getuser(a->get);
     if(!p)return my_http_error(a,"Please log in first.");
-    if(!p->token_limit&&p->admin)p->token_limit=10000000ULL;
+    if(!p->token_limit&&p->admin)p->token_limit=3e7;
     json_doc request(a->get+a->n,a->m);
     json_doc config(CONFIG),provider_doc(PROVIDER_CONFIG);
     json_const providers=provider_doc;
@@ -201,7 +201,7 @@ void gpt5_apikey(http_para* a) {
     if(((json_const)request).has("limit")){
         const char* rk=request["limit_key"].valuestring();
         long long limit=request["limit"].valueint();
-        if(limit<0||limit>1000000000000000LL)return my_http_error(a,"limit error.");
+        if(limit<0||limit>3e15)return my_http_error(a,"limit error.");
         apikey_info* tp=(apikey_info*)ndb2_got(apikey_db,rk,0);
         if(!tp||ndb2_gotmaxlen(tp)<8||memcmp(tp->userid,p->userid,8))return my_http_error(a,"Invalid API key.");
         if(ndb2_gotmaxlen(tp)<(ll)sizeof(apikey_info))tp=(apikey_info*)ndb2_got(apikey_db,rk,sizeof(apikey_info));
@@ -434,24 +434,23 @@ double gpt5_cost(gpt6_ret* usage,json_mut price,reslog* rl) {//填充倍率和us
     string format=price["format"].valuestring();
     if(format=="openrouter"){
         rl->type=1;
-        rl->multiply=usage->upstream_cost_usd*mul/0.3*1000000;
-        rl->useage=ceil(rl->multiply);
-        return usage->upstream_cost_usd*mul;
+        rl->multiply=usage->upstream_cost_usd*mul;
+        rl->useage=ceil(rl->multiply*1e7);
+        return rl->multiply;
     }
     if(format=="per"){
-        mul*=price["input"].valuedouble();
         rl->type=1;
-        rl->multiply=mul/0.3*1000000;
-        rl->useage=ceil(rl->multiply);
+        rl->multiply=mul*price["input"].valuedouble();
+        rl->useage=ceil(rl->multiply*1e7);
         if(!rl->used_tokens)rl->useage=0;
-        return rl->useage*0.3/1000000;
+        return rl->useage/1e7;
     }
     if(format=="token"){
         mul*=price["input"].valuedouble();
         rl->type=0;
-        rl->multiply=mul*10/3;
-        rl->useage=ceil(rl->multiply*rl->used_tokens);
-        return rl->useage*0.3/1000000;
+        rl->multiply=mul/1e6;
+        rl->useage=ceil(mul*10*rl->used_tokens);
+        return rl->useage/1e7;
     }
     auto f=[](gpt6_ret* usage,json_mut a,double mu,reslog* rl){
         rl->type=2;
@@ -462,13 +461,10 @@ double gpt5_cost(gpt6_ret* usage,json_mut price,reslog* rl) {//填充倍率和us
         rl->makecachem=a["makecache"].valuedouble()*mu;
         rl->makecache_1hm=a["makecache_1h"].IsNumber()?a["makecache_1h"].valuedouble()*mu:rl->makecachem;
         rl->websearchm=a["websearch"].valuedouble()*mu;
-        double ans=rl->inputm*(input>0?input:0)/1000000+
-            rl->outputm*usage->output/1000000+
-            rl->cachem*usage->cache/1000000+
-            rl->makecachem*(usage->makecache-usage->makecache_1h)/1000000+
-            rl->makecache_1hm*usage->makecache_1h/1000000+
+        double ans=(rl->inputm*(input>0?input:0)+rl->outputm*usage->output+rl->cachem*usage->cache+
+            rl->makecachem*(usage->makecache-usage->makecache_1h)+rl->makecache_1hm*usage->makecache_1h)/1e6+
             rl->websearchm*usage->websearch;
-        rl->useage=ceil(ans/0.3*1000000);
+        rl->useage=ceil(ans*1e7);
         return ans;
     };
     if(format=="normal")return f(usage,price,mul,rl);

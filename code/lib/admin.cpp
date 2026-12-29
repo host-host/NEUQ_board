@@ -198,12 +198,11 @@ void admin_add_token(http_para* a){
     json_doc doc(a->get+a->n,a->m);
     json_const req=doc;
     string userid=req["userid"].valuestring(),mode=req["mode"].valuestring();
-    double amount=req["amount"].valuedouble();
     if(userid.size()!=8)return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Invalid user ID.\"}}",0);
     if(mode!="convert"&&mode!="direct")return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Invalid adjustment mode.\"}}",0);
     long long add_value=0;
-    if(mode=="convert")add_value=amount/0.3*1000000.0;
-    if(mode=="direct")add_value=amount;
+    if(mode=="convert")add_value=req["amount"].valuedouble()*1e7;
+    if(mode=="direct")add_value=req["amount"].valueint();
     user_* target=getuser_by_id(userid.c_str());
     if(!target)return http_send(a,H404 Hjson Hc0,"{\"error\":{\"message\":\"User not found.\"}}",0);
     ADD(&target->token_limit,add_value);
