@@ -204,7 +204,7 @@ void admin_add_token(http_para* a){
     if(mode=="convert")add_value=req["amount"].valuedouble()*1e7;
     if(mode=="direct")add_value=req["amount"].valueint();
     double invoice_amount=req.has("invoice_amount")&&req["invoice_amount"].IsNumber()?req["invoice_amount"].valuedouble():0;
-    if(!isfinite(invoice_amount)||invoice_amount<0||invoice_amount>1e9)return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Invalid invoice amount.\"}}",0);
+    if(!isfinite(invoice_amount)||invoice_amount < -1e9||invoice_amount>1e9)return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Invalid invoice amount.\"}}",0);
     long long add_invoice=llround(invoice_amount*1e7);
     user_* target=getuser_by_id(userid.c_str());
     if(!target)return http_send(a,H404 Hjson Hc0,"{\"error\":{\"message\":\"User not found.\"}}",0);

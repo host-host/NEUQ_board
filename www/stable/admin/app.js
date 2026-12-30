@@ -371,7 +371,7 @@ async function submitGrant() {
     const mode = selectedGrantMode();
     const amount = Number(grantAmountInput.value);
     const invoiceAmount = grantInvoiceAmountInput.value.trim() === '' ? 0 : Number(grantInvoiceAmountInput.value);
-    if (!Number.isFinite(invoiceAmount) || invoiceAmount < 0) {
+    if (!Number.isFinite(invoiceAmount) || Math.abs(invoiceAmount) > 1e9) {
         grantStatus.hidden = false;
         grantStatus.className = 'grant-status error';
         grantStatus.textContent = '可开票金额无效。';
