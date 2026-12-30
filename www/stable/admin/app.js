@@ -20,6 +20,7 @@ const grantDialog = document.getElementById('grantDialog');
 const grantForm = document.getElementById('grantForm');
 const grantUserIdInput = document.getElementById('grantUserId');
 const grantAmountInput = document.getElementById('grantAmount');
+const grantInvoiceAmountInput = document.getElementById('grantInvoiceAmount');
 const grantStatus = document.getElementById('grantStatus');
 const grantResult = document.getElementById('grantResult');
 const submitGrantButton = document.getElementById('submitGrantButton');
@@ -369,6 +370,13 @@ async function submitGrant() {
     const userid = grantUserIdInput.value;
     const mode = selectedGrantMode();
     const amount = Number(grantAmountInput.value);
+    const invoiceAmount = grantInvoiceAmountInput.value.trim() === '' ? 0 : Number(grantInvoiceAmountInput.value);
+    if (!Number.isFinite(invoiceAmount) || invoiceAmount < 0) {
+        grantStatus.hidden = false;
+        grantStatus.className = 'grant-status error';
+        grantStatus.textContent = '可开票金额无效。';
+        return;
+    }
     resetGrantFeedback();
     setGrantSubmitting(true);
     grantStatus.hidden = false;
@@ -380,7 +388,8 @@ async function submitGrant() {
             body:JSON.stringify({
                 userid,
                 mode,
-                amount
+                amount,
+                invoice_amount: invoiceAmount
             })
         });
         const text = await response.text();
@@ -400,6 +409,7 @@ async function submitGrant() {
         document.getElementById('grantResultAdded').textContent = formatQuota(data.added);
         document.getElementById('grantResultLimit').textContent = formatQuota(data.token_limit);
         document.getElementById('grantResultUsed').textContent = formatQuota(data.token_used);
+        document.getElementById('grantResultInvoice').textContent = formatCost(Number(data.invoice_limit) / CREDITS_PER_YUAN);
     } catch (error) {
         grantStatus.className = 'grant-status error';
         grantStatus.textContent = error.message || '调整额度失败';

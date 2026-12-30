@@ -203,14 +203,20 @@ void admin_add_token(http_para* a){
     long long add_value=0;
     if(mode=="convert")add_value=req["amount"].valuedouble()*1e7;
     if(mode=="direct")add_value=req["amount"].valueint();
+    double invoice_amount=req.has("invoice_amount")&&req["invoice_amount"].IsNumber()?req["invoice_amount"].valuedouble():0;
+    if(!isfinite(invoice_amount)||invoice_amount<0||invoice_amount>1e9)return http_send(a,H400 Hjson Hc0,"{\"error\":{\"message\":\"Invalid invoice amount.\"}}",0);
+    long long add_invoice=llround(invoice_amount*1e7);
     user_* target=getuser_by_id(userid.c_str());
     if(!target)return http_send(a,H404 Hjson Hc0,"{\"error\":{\"message\":\"User not found.\"}}",0);
     ADD(&target->token_limit,add_value);
+    if(add_invoice)ADD(&target->invoice_limit,add_invoice);
     json_mut ans=doc.make_object();
     ans.insert("userid",userid.c_str());
     ans.insert("user",target->name);
     ans.insert("added",add_value);
+    ans.insert("invoice_added",add_invoice);
     ans.insert("token_limit",target->token_limit);
     ans.insert("token_used",target->token_used);
+    ans.insert("invoice_limit",target->invoice_limit);
     http_send_json(a,Hok Hjson Hc0,ans.val);
 }

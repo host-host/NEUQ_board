@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cctype>
 #include <cstdio>
+#include <climits>
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
@@ -22,6 +23,7 @@ struct card_{
     long long value;
     long long createtime,usetime;
     char userid[10];
+    int no_invoice;//0可开票 1不可开票，老数据缺少该字段按0处理
 };
 ndb2 card_db;//卡密(40B字符串) -> card_
 void card_init(){
@@ -34,6 +36,7 @@ void admin_card_create(http_para* a){
     json_const req=doc;
     int amount=req["amount"].valuedouble();
     long long value=req["value"].valuedouble();
+    int no_invoice=req.has("no_invoice")&&req["no_invoice"].valueint()==1;
     if(amount>1000||value<0)return http_send(a,H403 Hjson Hc0,"{\"error\":{\"message\":\"amount or value error.\"}}",0);
     json_mut ans=doc.make_array();
     for(int i=1;i<=amount;i++){
@@ -43,6 +46,7 @@ void admin_card_create(http_para* a){
         if(!(c=(card_*)ndb2_got(card_db,key,sizeof(card_))))return http_send(a,H500 Hjson Hc0,"{\"error\":{\"message\":\"db error.\"}}",0);
         c->value=value;
         c->createtime=time(0);
+        c->no_invoice=no_invoice;
         asm volatile("":::"memory");
         c->state=1;
         ans.push_back(key);
@@ -60,7 +64,9 @@ void card_redeem(http_para* a){
     if(!__sync_bool_compare_and_swap(&c->state,1,2))return http_send(a,H409 Hjson Hc0,"{\"error\":{\"message\":\"卡密已被使用\"}}",0);
     c->usetime=time(0);
     memcpy(c->userid,p->userid,8);
+    bool no_invoice=ndb2_gotmaxlen(c)>=(long long)sizeof(card_)&&c->no_invoice!=0;//老卡密无该字段，视为可开票
     ADD(&p->token_limit,c->value);
+    if(!no_invoice)ADD(&p->invoice_limit,c->value);
     reslog rl;
     memset(&rl,0,sizeof(rl));
     memcpy(rl.model,"card_redeem",11);
@@ -149,24 +155,28 @@ bool save_invoices(json_mut records){
     return false;
 }
 
-long long available_cents(json_const records,const user_* user){
-    __int128 credits=max(0LL,__atomic_load_n(&user->token_limit,__ATOMIC_RELAXED));
-    long long available=(credits*30+500000)/1000000;
-    for(json_arr_iter iter(records);iter.next();){
-        auto row=iter.value();
-        if(row["userid"]==user->userid)available=max(0LL,available-amount_cents(row["amount_yuan"]));
-    }
-    return available;
+long long available_cents(const user_* user){
+    __int128 credits=max(0LL,__atomic_load_n(&user->invoice_limit,__ATOMIC_RELAXED));
+    __int128 cents=credits/100000;//1e7额度=1元=100分
+    return cents>(__int128)LLONG_MAX?LLONG_MAX:(long long)cents;
 }
 
-int submit_invoice(const user_* user,json_const data){
+int submit_invoice(user_* user,json_const data){
     static mutex submission_mutex;
     lock_guard<mutex> guard(submission_mutex);
     json_doc ledger;
     if(!read_invoices(ledger))return 500;
-    long long available=available_cents(ledger,user);
+    long long available=available_cents(user);
     long long cents=data["amount_cents"].valueint();
     if(cents>available||data["available_cents"].valueint()!=available)return 409;
+    long long credits=cents*100000;
+    long long expected=__atomic_load_n(&user->invoice_limit,__ATOMIC_RELAXED);
+    while(expected>=credits){
+        long long prev=__sync_val_compare_and_swap(&user->invoice_limit,expected,expected-credits);
+        if(prev==expected)break;
+        expected=prev;
+    }
+    if(expected<credits)return 409;
 
     char id[25]={},timestamp[32],amount[32];
     mylib_random_string(id,24);
@@ -184,7 +194,11 @@ int submit_invoice(const user_* user,json_const data){
     for(auto key:{"type","title","tax_id","email","refund_confirmed"})row.insert(key,data[key]);
     row.insert("path","");
     auto records=ledger.clone();
-    return records.push_front_nocpy(row)&&save_invoices(records)?200:500;
+    if(!records.push_front_nocpy(row)||!save_invoices(records)){
+        ADD(&user->invoice_limit,credits);
+        return 500;
+    }
+    return 200;
 }
 }
 
@@ -202,7 +216,7 @@ void invoice_list(http_para* request){
         row.insert("issued",!(record["path"]==""));
         rows.push_back_nocpy(row);
     }
-    result.insert("available_cents",available_cents(ledger,user));
+    result.insert("available_cents",available_cents(user));
     result.insert_nocpy("records",rows);
     http_send_json(request,(string(Hok Hjson)+private_headers).c_str(),result.val);
 }

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>卡密生成</title>
-    <link rel="stylesheet" href="style.css?v=1025v1">
+    <link rel="stylesheet" href="style.css?v=1230v1">
     <script src="/auth.js?v=0910v2" defer></script>
 </head>
 <body>
@@ -47,6 +47,14 @@
                     </label>
                 </div>
 
+                <fieldset class="mode-field">
+                    <legend>能否开票</legend>
+                    <div class="mode-control">
+                        <label><input type="radio" name="invoice" value="0" checked><span>可开票</span></label>
+                        <label><input type="radio" name="invoice" value="1"><span>不可开票</span></label>
+                    </div>
+                </fieldset>
+
                 <div class="preview" aria-live="polite">
                     <div><span>单张面额</span><strong id="previewValue">-</strong></div>
                     <p id="previewFormula">每 1 元换算为 10,000,000 额度</p>
@@ -70,7 +78,7 @@
                 <p class="result-note">卡密仅在此处显示一次，请及时保存或下载；离开页面后无法再次查看。</p>
                 <div class="table-wrap">
                     <table>
-                        <thead><tr><th scope="col">#</th><th scope="col">卡密</th><th scope="col">面额</th><th scope="col"></th></tr></thead>
+                        <thead><tr><th scope="col">#</th><th scope="col">卡密</th><th scope="col">面额</th><th scope="col">开票</th><th scope="col"></th></tr></thead>
                         <tbody id="resultBody"></tbody>
                     </table>
                 </div>
@@ -78,6 +86,6 @@
         </section>
     </main>
     <div id="toast" class="toast" role="status" hidden></div>
-    <script src="app.js?v=1229v3"></script>
+    <script src="app.js?v=1230v1"></script>
 </body>
 </html>

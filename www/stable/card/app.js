@@ -6,7 +6,7 @@
     const MAX_CARD_VALUE = 3e15;
     const quotaFormat = new Intl.NumberFormat('zh-CN');
     const moneyFormat = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-    const state = {user: null, ready: false, submitting: false, cards: [], value: 0};
+    const state = {user: null, ready: false, submitting: false, cards: [], value: 0, noInvoice: 0};
     let toastTimer;
 
     function toast(message, error = false) {
@@ -54,7 +54,7 @@
         $('resetButton').disabled = submitting;
         $('cardValue').disabled = submitting;
         $('cardCount').disabled = submitting;
-        $('cardForm').querySelectorAll('input[name="unit"]').forEach(input => { input.disabled = submitting; });
+        $('cardForm').querySelectorAll('input[name="unit"], input[name="invoice"]').forEach(input => { input.disabled = submitting; });
     }
 
     async function loadUser() {
@@ -129,6 +129,8 @@
             code.append(codeElement);
             const value = document.createElement('td');
             value.textContent = `${quotaFormat.format(state.value)} 额度 · ${yuan(state.value)}`;
+            const invoice = document.createElement('td');
+            invoice.textContent = state.noInvoice ? '不可开票' : '可开票';
             const action = document.createElement('td');
             const button = document.createElement('button');
             button.type = 'button';
@@ -137,7 +139,7 @@
             button.setAttribute('aria-label', `复制第 ${index + 1} 张卡密`);
             button.addEventListener('click', () => copyText(card, '已复制卡密'));
             action.append(button);
-            row.append(order, code, value, action);
+            row.append(order, code, value, invoice, action);
             body.append(row);
         });
         $('resultCount').textContent = String(state.cards.length);
@@ -146,7 +148,7 @@
 
     function downloadCards() {
         if (!state.cards.length) return;
-        const header = `# 卡密 ${state.cards.length} 张 · 单张 ${state.value} 额度（${yuan(state.value)}）\n`;
+        const header = `# 卡密 ${state.cards.length} 张 · 单张 ${state.value} 额度（${yuan(state.value)}） · ${state.noInvoice ? '不可开票' : '可开票'}\n`;
         const content = header + state.cards.join('\n') + '\n';
         const url = URL.createObjectURL(new Blob([content], {type: 'text/plain;charset=utf-8'}));
         const link = document.createElement('a');
@@ -164,6 +166,7 @@
         if (!state.ready) return setStatus('请先登录管理员账号后再生成卡密。', true);
         const count = Math.trunc(Number($('cardCount').value));
         const value = cardValueFromInput();
+        const noInvoice = $('cardForm').elements.invoice.value === '1' ? 1 : 0;
         if (!Number.isFinite(count) || count < 1 || count > 1000) return setStatus('生成数量需为 1 到 1000 之间的整数。', true);
         if (!Number.isFinite(value) || value < 1) return setStatus('单张面额无效，请输入大于 0 的数值。', true);
         if (value > MAX_CARD_VALUE) return setStatus(`单张面额过大，当前上限为 ${quotaFormat.format(MAX_CARD_VALUE)} 额度（约 ${yuan(MAX_CARD_VALUE)}）。`, true);
@@ -174,7 +177,7 @@
             const response = await fetch('/api/admin_card_create', {
                 method: 'POST', credentials: 'same-origin', cache: 'no-store',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({amount: count, value})
+                body: JSON.stringify({amount: count, value, no_invoice: noInvoice})
             });
             const text = await response.text();
             let data = null;
@@ -188,6 +191,7 @@
             if (!Array.isArray(data)) throw new Error('服务器返回了无法识别的数据。');
             state.cards = data.filter(card => typeof card === 'string' && card);
             state.value = value;
+            state.noInvoice = noInvoice;
             renderCards();
             setStatus(`已生成 ${state.cards.length} 张卡密，请及时保存。`);
             toast('卡密生成成功');
@@ -206,6 +210,7 @@
         $('cardValue').value = '';
         $('cardCount').value = '1';
         $('cardForm').elements.unit.value = 'convert';
+        $('cardForm').elements.invoice.value = '0';
         updatePreview();
         setStatus('');
     });

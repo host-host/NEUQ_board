@@ -210,6 +210,7 @@ void gpt5_apikey(http_para* a) {
     }
     ans.insert("token_limit",p->token_limit);
     ans.insert("token_used",p->token_used);
+    ans.insert("invoice_limit",p->invoice_limit);
     ans.insert("admin",p->admin!=0);
     ans.insert_nocpy("key",request.make_object());
     long long today=(time(0)+8*3600)/86400;

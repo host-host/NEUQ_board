@@ -140,6 +140,11 @@
                     <input id="grantAmount" type="number" step="any" inputmode="decimal" placeholder="0.30" required>
                 </label>
 
+                <label class="grant-field">
+                    <span>增加可开票金额（元）</span>
+                    <input id="grantInvoiceAmount" type="number" min="0" step="any" inputmode="decimal" placeholder="0" autocomplete="off">
+                </label>
+
                 <div class="grant-preview" aria-live="polite">
                     <div><span>预计调整</span><strong id="grantPreviewValue">-</strong></div>
                     <p id="grantFormula">每 1 元换算为 10,000,000 额度</p>
@@ -151,6 +156,7 @@
                     <div><dt>本次调整</dt><dd id="grantResultAdded">-</dd></div>
                     <div><dt>最新总额度</dt><dd id="grantResultLimit">-</dd></div>
                     <div><dt>已用额度</dt><dd id="grantResultUsed">-</dd></div>
+                    <div><dt>最新可开票金额</dt><dd id="grantResultInvoice">-</dd></div>
                 </dl>
             </div>
             <footer class="grant-dialog-actions">
@@ -159,6 +165,6 @@
             </footer>
         </form>
     </dialog>
-    <script src="app.js?v=1229v3"></script>
+    <script src="app.js?v=1230v1"></script>
 </body>
 </html>

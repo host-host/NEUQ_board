@@ -57,6 +57,7 @@ td { height:46px; padding:8px 12px; border-top:1px solid var(--line); vertical-a
 td:first-child { width:44px; color:var(--muted); font-variant-numeric:tabular-nums; }
 td:nth-child(3) { text-align:right; font-variant-numeric:tabular-nums; }
 th:nth-child(3) { text-align:right; }
+td:nth-child(4), th:nth-child(4) { text-align:center; color:var(--muted); }
 td:last-child, th:last-child { width:76px; text-align:right; }
 .card-code { display:inline-block; padding:4px 8px; border-radius:4px; background:#f5f5f4; color:#44403c; font:12px ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:.4px; user-select:all; }
 .copy-button { height:28px; padding:0 10px; border:1px solid var(--line); border-radius:5px; background:var(--surface); color:var(--muted); font-size:12px; }

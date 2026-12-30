@@ -15,6 +15,7 @@ typedef struct {
 	long long token_limit,token_used;
 	char apikey1[28];//弃用
 	char apikey2[28];//弃用
+	long long invoice_limit;//可开票金额，单位同token_limit(1e7=1元)
 }user_;
 typedef struct {
 	char userid[8];
