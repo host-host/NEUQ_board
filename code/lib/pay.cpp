@@ -4,10 +4,18 @@
 #include "mylib.h"
 #include "ndb2.h"
 #include "user.h"
+#include <algorithm>
+#include <cerrno>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
+#include <fcntl.h>
+#include <mutex>
 #include <string>
+#include <sys/sendfile.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 using namespace std;
 struct card_{
     int state;//0空节点 1可兑换 2已兑换
@@ -63,4 +71,190 @@ void card_redeem(http_para* a){
     string masked=key.substr(0,4)+"****"+key.substr(36);
     gpt4_addlog(p->userid,&rl,masked.c_str());
     http_send(a,Hok Hjson Hc0,"ok",0);
+}
+
+#ifndef INVOICE_FILE
+#define INVOICE_FILE "/web/res/pri/gpt6.json"
+#endif
+
+namespace {
+const char private_headers[]="Cache-Control: private, no-store\r\nX-Content-Type-Options: nosniff\r\n";
+
+void invoice_error(http_para* request,int status,const char* message){
+    json_doc doc;
+    auto error=doc.make_object();
+    error.insert("error",message);
+    http_send_json(request,(string(httpcode(status))+Hjson+private_headers).c_str(),error.val);
+}
+
+bool valid_text(json_const field,size_t limit){
+    size_t length=yyjson_get_len(field.val);
+    if(!field.IsString()||!length||length>limit)return false;
+    const char* text=field.valuestring();
+    if(text[0]==' '||text[length-1]==' ')return false;
+    for(size_t pos=0;pos<length;pos++)if((unsigned char)text[pos]<32||text[pos]==127)return false;
+    return true;
+}
+
+bool valid_details(json_const data){
+    if(!valid_text(data["title"],300)||!valid_text(data["email"],254))return false;
+    string email=data["email"].valuestring();
+    size_t at=email.find('@');
+    if(!at||at==string::npos||at+1==email.size()||email.find('@',at+1)!=string::npos||email.find(' ')!=string::npos)return false;
+    if(data["type"]=="个人")return data["tax_id"]=="";
+    if(!(data["type"]=="企业 / 单位")||!valid_text(data["tax_id"],32))return false;
+    string tax=data["tax_id"].valuestring();
+    return tax.size()>=8&&tax.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")==string::npos;
+}
+
+long long amount_cents(json_const amount){
+    if(!valid_text(amount,17))return -1;
+    string value=amount.valuestring();
+    if(value.size()<4||value[value.size()-3]!='.')return -1;
+    value.erase(value.size()-3,1);
+    if(value.find_first_not_of("0123456789")!=string::npos)return -1;
+    return stoll(value);
+}
+
+bool read_invoices(json_doc& ledger){
+    FILE* file=fopen(INVOICE_FILE,"rb");
+    if(!file){
+        if(errno!=ENOENT)return false;
+        ledger.doc=yyjson_read("[]",2,0);
+    }else{
+        ledger.doc=yyjson_read_fp(file,YYJSON_READ_ALLOW_BOM,nullptr,nullptr);
+        fclose(file);
+    }
+    json_const records=ledger;
+    if(!records.IsArray())return false;
+    for(json_arr_iter iter(records);iter.next();){
+        auto row=iter.value();
+        if(!valid_text(row["id"],24)||!valid_text(row["userid"],8)||yyjson_get_len(row["userid"].val)!=8
+           ||!valid_text(row["created_at"],32)||!valid_details(row)||amount_cents(row["amount_yuan"])<=0
+           ||!row["path"].IsString()||strlen(row["path"].valuestring())!=yyjson_get_len(row["path"].val))return false;
+    }
+    return true;
+}
+
+bool save_invoices(json_mut records){
+    char temporary[]=INVOICE_FILE ".XXXXXX";
+    int fd=mkstemp(temporary);
+    if(fd<0)return false;
+    FILE* file=fdopen(fd,"wb");
+    bool written=file&&records.write_file(file,true,0)&&fputc('\n',file)!=EOF&&fflush(file)==0&&fsync(fd)==0;
+    if(file){ if(fclose(file))written=false; }
+    else close(fd);
+    if(written&&rename(temporary,INVOICE_FILE)==0)return true;
+    unlink(temporary);
+    return false;
+}
+
+long long available_cents(json_const records,const user_* user){
+    __int128 credits=max(0LL,__atomic_load_n(&user->token_limit,__ATOMIC_RELAXED));
+    long long available=(credits*30+500000)/1000000;
+    for(json_arr_iter iter(records);iter.next();){
+        auto row=iter.value();
+        if(row["userid"]==user->userid)available=max(0LL,available-amount_cents(row["amount_yuan"]));
+    }
+    return available;
+}
+
+int submit_invoice(const user_* user,json_const data){
+    static mutex submission_mutex;
+    lock_guard<mutex> guard(submission_mutex);
+    json_doc ledger;
+    if(!read_invoices(ledger))return 500;
+    long long available=available_cents(ledger,user);
+    long long cents=data["amount_cents"].valueint();
+    if(cents>available||data["available_cents"].valueint()!=available)return 409;
+
+    char id[25]={},timestamp[32],amount[32];
+    mylib_random_string(id,24);
+    time_t now=time(nullptr);
+    tm local{};
+    localtime_r(&now,&local);
+    strftime(timestamp,sizeof(timestamp),"%Y-%m-%d %H:%M:%S",&local);
+    snprintf(amount,sizeof(amount),"%lld.%02lld",cents/100,cents%100);
+    auto row=ledger.make_object();
+    row.insert("id",id);
+    row.insert("created_at",timestamp);
+    row.insert("userid",user->userid);
+    row.insert("username",user->name);
+    row.insert("amount_yuan",amount);
+    for(auto key:{"type","title","tax_id","email","refund_confirmed"})row.insert(key,data[key]);
+    row.insert("path","");
+    auto records=ledger.clone();
+    return records.push_front_nocpy(row)&&save_invoices(records)?200:500;
+}
+}
+
+void invoice_list(http_para* request){
+    auto user=getuser(request->get);
+    if(!user)return invoice_error(request,401,"请先登录。");
+    json_doc ledger;
+    if(!read_invoices(ledger))return invoice_error(request,500,"开票记录读取失败，请联系管理员。");
+    auto result=ledger.make_object(),rows=ledger.make_array();
+    for(json_arr_iter iter{json_const(ledger)};iter.next();){
+        auto record=iter.value();
+        if(!(record["userid"]==user->userid))continue;
+        auto row=ledger.make_object();
+        for(auto key:{"id","created_at","amount_yuan","type","title","tax_id","email"})row.insert(key,record[key]);
+        row.insert("issued",!(record["path"]==""));
+        rows.push_back_nocpy(row);
+    }
+    result.insert("available_cents",available_cents(ledger,user));
+    result.insert_nocpy("records",rows);
+    http_send_json(request,(string(Hok Hjson)+private_headers).c_str(),result.val);
+}
+
+void invoice_apply(http_para* request){
+    auto user=getuser(request->get);
+    if(!user)return invoice_error(request,401,"请先登录。");
+    const char* content_type=strcasestr(request->get,"\r\nContent-Type: application/json");
+    if(!content_type||content_type>=request->get+request->n||request->m<=0||request->m>4096)
+        return invoice_error(request,400,"申请格式不正确。");
+    json_doc doc(request->get+request->n,request->m,0);
+    json_const data=doc;
+    if(!yyjson_is_int(data["amount_cents"].val)||data["amount_cents"].valueint()<=0||!yyjson_is_int(data["available_cents"].val))
+        return invoice_error(request,400,"开票金额至少为 0.01 元。");
+    if(!(data["refund_confirmed"]==true))return invoice_error(request,400,"请先确认开票后不予退款。");
+    if(!valid_details(data))return invoice_error(request,400,"请检查发票抬头、纳税人识别号及接收邮箱。");
+    int status=submit_invoice(user,data);
+    if(status==409)return invoice_error(request,409,"可开票金额不足或已变更，请刷新核对开票记录。");
+    if(status!=200)return invoice_error(request,500,"开票申请保存失败，请联系管理员。");
+    http_send(request,Hok Hjson Hc0,"{\"ok\":true}",0);
+}
+
+void invoice_download(http_para* request){
+    auto user=getuser(request->get);
+    if(!user)return invoice_error(request,401,"请先登录。");
+    const char* start=request->get+strlen("GET /api/invoice_download/");
+    string id(start,strcspn(start," \r\n"));
+    if(id.size()!=24||id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")!=string::npos)
+        return invoice_error(request,404,"发票不存在。");
+    json_doc ledger;
+    if(!read_invoices(ledger))return invoice_error(request,500,"开票记录读取失败。");
+    string path;
+    for(json_arr_iter iter{json_const(ledger)};iter.next();){
+        auto row=iter.value();
+        if(row["userid"]==user->userid&&row["id"]==id){path=row["path"].valuestring();break;}
+    }
+    if(path.empty()||path.front()!='/')return invoice_error(request,404,"发票暂不可下载。");
+    int fd=open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    struct stat info{};
+    if(fd<0||fstat(fd,&info)||!S_ISREG(info.st_mode)||info.st_size<=0){
+        if(fd>=0)close(fd);
+        return invoice_error(request,404,"发票文件暂不可用，请联系管理员。");
+    }
+    size_t dot=path.rfind('.');
+    string extension=dot==string::npos?"":path.substr(dot);
+    if(extension.size()>10||extension.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",1)!=string::npos)extension.clear();
+    string header=string(Hok)+private_headers+"Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"invoice-"+id+extension+"\"\r\nContent-Length: "+to_string(info.st_size)+"\r\n\r\n";
+    http_send(request,nullptr,header.c_str(),header.size());
+    off_t offset=0;
+    while(offset<info.st_size){
+        ssize_t sent=sendfile(request->cl,fd,&offset,info.st_size-offset);
+        if(sent<=0&&!(sent<0&&errno==EINTR))break;
+    }
+    close(fd);
 }

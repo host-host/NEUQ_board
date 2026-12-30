@@ -88,6 +88,9 @@ int main() {
     http_add(&a,"POST /api/gpt5_admin_add_token ",admin_add_token);
     http_add(&a,"POST /api/admin_card_create ",admin_card_create);
     http_add(&a,"POST /api/card_redeem ",card_redeem);
+    http_add(&a,"GET /api/invoices ",invoice_list);
+    http_add(&a,"POST /api/invoices ",invoice_apply);
+    http_add(&a,"GET /api/invoice_download/",invoice_download);
     http_add(&a,"POST /api/gpt5_resolve ",gpt5_resolve);
     http_add(&a,"POST /api/gpt5_history_list ",gpt5_history_list);
     http_add(&a,"POST /api/gpt5_history_get ",gpt5_history_get);
