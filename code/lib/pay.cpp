@@ -155,9 +155,14 @@ bool save_invoices(json_mut records){
     return false;
 }
 
-long long available_cents(const user_* user){
+long long available_cents(json_const records,const user_* user){
     __int128 credits=max(0LL,__atomic_load_n(&user->invoice_limit,__ATOMIC_RELAXED));
     __int128 cents=credits/100000;//1e7额度=1元=100分
+    for(json_arr_iter iter(records);iter.next();){
+        auto row=iter.value();
+        if(row["userid"]==user->userid)cents-=amount_cents(row["amount_yuan"]);
+    }
+    if(cents<=0)return 0;
     return cents>(__int128)LLONG_MAX?LLONG_MAX:(long long)cents;
 }
 
@@ -166,17 +171,9 @@ int submit_invoice(user_* user,json_const data){
     lock_guard<mutex> guard(submission_mutex);
     json_doc ledger;
     if(!read_invoices(ledger))return 500;
-    long long available=available_cents(user);
+    long long available=available_cents(ledger,user);
     long long cents=data["amount_cents"].valueint();
     if(cents>available||data["available_cents"].valueint()!=available)return 409;
-    long long credits=cents*100000;
-    long long expected=__atomic_load_n(&user->invoice_limit,__ATOMIC_RELAXED);
-    while(expected>=credits){
-        long long prev=__sync_val_compare_and_swap(&user->invoice_limit,expected,expected-credits);
-        if(prev==expected)break;
-        expected=prev;
-    }
-    if(expected<credits)return 409;
 
     char id[25]={},timestamp[32],amount[32];
     mylib_random_string(id,24);
@@ -194,10 +191,7 @@ int submit_invoice(user_* user,json_const data){
     for(auto key:{"type","title","tax_id","email","refund_confirmed"})row.insert(key,data[key]);
     row.insert("path","");
     auto records=ledger.clone();
-    if(!records.push_front_nocpy(row)||!save_invoices(records)){
-        ADD(&user->invoice_limit,credits);
-        return 500;
-    }
+    if(!records.push_front_nocpy(row)||!save_invoices(records))return 500;
     return 200;
 }
 }
@@ -216,7 +210,7 @@ void invoice_list(http_para* request){
         row.insert("issued",!(record["path"]==""));
         rows.push_back_nocpy(row);
     }
-    result.insert("available_cents",available_cents(user));
+    result.insert("available_cents",available_cents(ledger,user));
     result.insert_nocpy("records",rows);
     http_send_json(request,(string(Hok Hjson)+private_headers).c_str(),result.val);
 }
