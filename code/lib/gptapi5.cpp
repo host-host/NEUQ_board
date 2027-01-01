@@ -736,6 +736,7 @@ void gpt5_coreapi(http_para*a,const char* format,const char* array_name){
         }
     }
     if(c.config["nohistory"]==true)return;//可以在配置文件里不让进历史记录（磁盘要满了的临时处理方法）
+    if(c.config["nohistory_api"]==true&&memcmp(a->get,"POST /api",9))return;
     if(!array_name)return;//image 不进历史记录功能
     json_doc history_doc,old_doc;
     json_mut input=history_doc.make(c.req[array_name]);
